@@ -21,7 +21,7 @@ type AlbumSummary = {
 }
 type ReviewCreatePayload = {
   title: string
-  value: number
+  value: number | null
   content: string
   albumId: number
   appUserId: string
@@ -35,6 +35,9 @@ const activeTab = ref<TabId>('reviews')
 const isSubmitting = ref(false)
 const submitError = ref('')
 const isCreateModalOpen = ref(false)
+const modalHoverValue = ref(0)
+const hoveredAlbumId = ref<number | null>(null)
+const hoveredAlbumValue = ref(0)
 const toast = ref<{ visible: boolean; message: string; type: 'success' | 'error' }>({
   visible: false,
   message: '',
@@ -43,7 +46,7 @@ const toast = ref<{ visible: boolean; message: string; type: 'success' | 'error'
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 const newReview = ref<ReviewCreatePayload>({
   title: '',
-  value: 8,
+  value: null,
   content: '',
   albumId: 6651,
   appUserId: 'frontend-user',
@@ -80,18 +83,14 @@ async function submitReview() {
 
   const payload = {
     ...newReview.value,
+    value: newReview.value.value as number,
     title: newReview.value.title.trim(),
     content: newReview.value.content.trim(),
     appUserId: newReview.value.appUserId.trim(),
   }
 
-  if (!payload.title || !payload.content || !payload.appUserId || !payload.albumId) {
-    submitError.value = 'Uzupelnij wszystkie pola formularza.'
-    return
-  }
-
-  if (payload.content.length < 30) {
-    submitError.value = 'Opinia musi miec minimum 30 znakow.'
+  if (!canSubmitReview.value) {
+    submitError.value = 'Uzupelnij wymagane pola: ocena, album id, user id.'
     return
   }
 
@@ -114,7 +113,7 @@ async function submitReview() {
     isCreateModalOpen.value = false
     newReview.value.title = ''
     newReview.value.content = ''
-    newReview.value.value = 8
+    newReview.value.value = null
     sortMode.value = 'newest'
     await fetchReviews()
   } catch (err) {
@@ -142,9 +141,66 @@ function showToast(message: string, type: 'success' | 'error') {
   }, 2600)
 }
 
-function openCreateModalForAlbum(albumId: number) {
-  newReview.value.albumId = albumId
+function openCreateModal(options?: { albumId?: number; value?: number | null }) {
+  submitError.value = ''
+  modalHoverValue.value = 0
+  newReview.value.value = options?.value ?? null
+
+  if (options?.albumId !== undefined) {
+    newReview.value.albumId = options.albumId
+  }
+
   isCreateModalOpen.value = true
+}
+
+function openCreateModalForAlbum(albumId: number, stars: number) {
+  openCreateModal({
+    albumId,
+    value: stars,
+  })
+}
+
+function getValueFromPointer(event: MouseEvent, starIndex: number): number {
+  const target = event.currentTarget as HTMLElement
+  const rect = target.getBoundingClientRect()
+  const offsetX = event.clientX - rect.left
+  const isLeftHalf = offsetX < rect.width / 2
+
+  return starIndex * 2 - (isLeftHalf ? 1 : 0)
+}
+
+function setModalStars(event: MouseEvent, starIndex: number) {
+  newReview.value.value = getValueFromPointer(event, starIndex)
+}
+
+function getModalStarClass(starIndex: number): 'full' | 'half' | 'empty' {
+  if (modalHoverValue.value > 0) {
+    return getStarClass(starIndex, modalHoverValue.value)
+  }
+
+  return getStarClass(starIndex, newReview.value.value ?? 0)
+}
+
+const displayedModalValue = computed(() => {
+  return modalHoverValue.value > 0 ? modalHoverValue.value : (newReview.value.value ?? null)
+})
+
+function onAlbumStarHover(event: MouseEvent, albumId: number, starIndex: number) {
+  hoveredAlbumId.value = albumId
+  hoveredAlbumValue.value = getValueFromPointer(event, starIndex)
+}
+
+function clearAlbumStarHover() {
+  hoveredAlbumId.value = null
+  hoveredAlbumValue.value = 0
+}
+
+function getAlbumInputStarClass(albumId: number, starIndex: number): 'full' | 'half' | 'empty' {
+  if (hoveredAlbumId.value !== albumId) {
+    return 'empty'
+  }
+
+  return getStarClass(starIndex, hoveredAlbumValue.value)
 }
 
 function formatDate(dateIso: string): string {
@@ -153,6 +209,18 @@ function formatDate(dateIso: string): string {
 
 function formatScore(score: number): string {
   return score.toFixed(1)
+}
+
+function getStarClass(starIndex: number, value: number): 'full' | 'half' | 'empty' {
+  const normalized = value / 2
+
+  if (normalized >= starIndex) {
+    return 'full'
+  }
+  if (normalized >= starIndex - 0.5) {
+    return 'half'
+  }
+  return 'empty'
 }
 
 const sortedReviews = computed(() => {
@@ -204,6 +272,14 @@ const albumOptions = computed(() => {
     .sort((a, b) => a - b)
 })
 
+const canSubmitReview = computed(() => {
+  const hasValidValue = newReview.value.value >= 1 && newReview.value.value <= 10
+  const hasAlbumId = Number.isFinite(newReview.value.albumId) && newReview.value.albumId > 0
+  const hasUserId = newReview.value.appUserId.trim().length > 0
+
+  return hasValidValue && hasAlbumId && hasUserId && albumOptions.value.length > 0
+})
+
 onMounted(fetchReviews)
 </script>
 
@@ -235,7 +311,7 @@ onMounted(fetchReviews)
         <header class="top-bar">
           <div class="top-bar-left">
             <h1>Recenzje</h1>
-            <button class="primary-btn" type="button" @click="isCreateModalOpen = true">
+            <button class="primary-btn" type="button" @click="openCreateModal()">
               Dodaj opinie
             </button>
           </div>
@@ -259,7 +335,16 @@ onMounted(fetchReviews)
           <li v-for="review in sortedReviews" :key="review.id" class="review-card">
             <div class="card-header">
               <h2>{{ review.title }}</h2>
-              <span class="rating-badge">{{ review.value }}/10</span>
+              <div class="rating-stars" :aria-label="`Ocena ${review.value} na 10`">
+                <span
+                  v-for="star in 5"
+                  :key="star"
+                  class="star"
+                  :class="getStarClass(star, review.value)"
+                >
+                  ★
+                </span>
+              </div>
             </div>
             <p>{{ review.content }}</p>
             <div class="meta">
@@ -295,13 +380,22 @@ onMounted(fetchReviews)
             </div>
 
             <div class="album-card-actions">
-              <button
-                class="primary-btn album-add-btn"
-                type="button"
-                @click="openCreateModalForAlbum(album.albumId)"
-              >
-                Dodaj recenzje
-              </button>
+              <div class="album-rate-stars" @mouseleave="clearAlbumStarHover">
+                <button
+                  v-for="star in 5"
+                  :key="`album-${album.albumId}-star-${star}`"
+                  class="album-input-star"
+                  type="button"
+                  :class="getAlbumInputStarClass(album.albumId, star)"
+                  :aria-label="`Ustaw ${star} gwiazdek i dodaj recenzje`"
+                  @mousemove="onAlbumStarHover($event, album.albumId, star)"
+                  @mouseenter="onAlbumStarHover($event, album.albumId, star)"
+                  @focus="onAlbumStarHover($event, album.albumId, star)"
+                  @click="openCreateModalForAlbum(album.albumId, hoveredAlbumValue || star * 2)"
+                >
+                  ★
+                </button>
+              </div>
             </div>
           </li>
         </ul>
@@ -325,12 +419,33 @@ onMounted(fetchReviews)
 
           <div class="form-row">
             <label>
-              Ocena (1-10)
-              <input v-model.number="newReview.value" type="number" min="1" max="10" />
+              <span class="label-inline">Ocena <span class="required-mark">*</span></span>
+              <div class="input-stars-row">
+                <div class="input-stars" @mouseleave="modalHoverValue = 0">
+                  <button
+                    v-for="star in 5"
+                    :key="`modal-star-${star}`"
+                    class="input-star"
+                    type="button"
+                    :class="getModalStarClass(star)"
+                    :aria-label="`Ustaw ${star} gwiazdek`"
+                    @mousemove="modalHoverValue = getValueFromPointer($event, star)"
+                    @mouseenter="modalHoverValue = getValueFromPointer($event, star)"
+                    @focus="modalHoverValue = star * 2"
+                    @click="setModalStars($event, star)"
+                  >
+                    ★
+                  </button>
+                </div>
+
+                <span v-if="displayedModalValue !== null" class="score-preview">
+                  {{ displayedModalValue }}/10
+                </span>
+              </div>
             </label>
 
             <label>
-              Album ID
+              <span class="label-inline">Album ID <span class="required-mark">*</span></span>
               <select v-model.number="newReview.albumId">
                 <option v-for="albumId in albumOptions" :key="albumId" :value="albumId">
                   {{ albumId }}
@@ -339,7 +454,7 @@ onMounted(fetchReviews)
             </label>
 
             <label>
-              User ID
+              <span class="label-inline">User ID <span class="required-mark">*</span></span>
               <input v-model="newReview.appUserId" type="text" placeholder="frontend-user" />
             </label>
           </div>
@@ -349,15 +464,19 @@ onMounted(fetchReviews)
             <textarea
               v-model="newReview.content"
               rows="4"
-              minlength="30"
               maxlength="10000"
-              placeholder="Napisz co najmniej 30 znakow..."
+              placeholder="Opcjonalnie: napisz opinie..."
             />
           </label>
 
           <div class="form-footer">
             <button class="secondary-btn" type="button" @click="isCreateModalOpen = false">Anuluj</button>
-            <button class="primary-btn" type="submit" :disabled="isSubmitting || albumOptions.length === 0">
+            <button
+              class="primary-btn"
+              :class="canSubmitReview && !isSubmitting ? 'enabled' : 'disabled'"
+              type="submit"
+              :disabled="isSubmitting || !canSubmitReview"
+            >
               {{ isSubmitting ? 'Dodawanie...' : 'Dodaj opinie' }}
             </button>
           </div>

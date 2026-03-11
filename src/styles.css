@@ -199,6 +199,17 @@ h1 {
   font-weight: 600;
 }
 
+.label-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.required-mark {
+  color: #dc2626;
+  font-weight: 700;
+}
+
 .review-form input,
 .review-form select,
 .review-form textarea {
@@ -257,6 +268,14 @@ h1 {
   background: linear-gradient(135deg, #4f46e5, #6366f1);
   box-shadow: 0 8px 20px rgba(79, 70, 229, 0.24);
   cursor: pointer;
+}
+
+.primary-btn.enabled {
+  opacity: 1;
+}
+
+.primary-btn.disabled {
+  opacity: 0.55;
 }
 
 .primary-btn:disabled {
@@ -356,10 +375,60 @@ h1 {
   justify-content: flex-end;
 }
 
-.album-add-btn {
-  border-radius: 999px;
-  padding: 8px 12px;
-  font-size: 13px;
+.album-rate-stars {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.album-input-star,
+.input-star {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
+  cursor: pointer;
+  color: #cbd5e1;
+}
+
+.album-input-star {
+  font-size: 24px;
+}
+
+.album-input-star.full,
+.input-star.full {
+  color: #f59e0b;
+}
+
+.album-input-star.half,
+.input-star.half {
+  background: linear-gradient(90deg, #f59e0b 50%, #cbd5e1 50%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.input-stars {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.input-stars-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.input-star {
+  font-size: 26px;
+}
+
+.score-preview {
+  font-size: 14px;
+  font-weight: 700;
+  color: #4338ca;
+  min-width: 44px;
 }
 
 .state-card.error {
@@ -456,6 +525,29 @@ h1 {
 .album-card h2 {
   margin: 0;
   font-size: 18px;
+}
+
+.rating-stars {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.star {
+  color: #cbd5e1;
+}
+
+.star.full {
+  color: #f59e0b;
+}
+
+.star.half {
+  background: linear-gradient(90deg, #f59e0b 50%, #cbd5e1 50%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 .rating-badge {
