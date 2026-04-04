@@ -1,5 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import {
+  authFetch,
+  clearSession,
+  configureAuth,
+  loadSession,
+  login,
+  register,
+  type AuthSession,
+} from './auth'
 
 type Review = {
   id: number
@@ -44,12 +53,34 @@ const toast = ref<{ visible: boolean; message: string; type: 'success' | 'error'
   type: 'success',
 })
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+const session = ref<AuthSession | null>(null)
+
+configureAuth(
+  () => session.value,
+  (s) => {
+    session.value = s
+  },
+)
+
+const loginEmail = ref('')
+const loginPassword = ref('')
+const loginError = ref('')
+const isLoginSubmitting = ref(false)
+
+const registerEmail = ref('')
+const registerUsername = ref('')
+const registerPassword = ref('')
+const registerConfirm = ref('')
+const registerError = ref('')
+const isRegisterSubmitting = ref(false)
+const registerSuccess = ref('')
+
 const newReview = ref<ReviewCreatePayload>({
   title: '',
   value: null,
   content: '',
   albumId: 6651,
-  appUserId: 'frontend-user',
+  appUserId: '',
 })
 
 const tabs: Array<{ id: TabId; label: string }> = [
@@ -81,23 +112,28 @@ async function fetchReviews() {
 async function submitReview() {
   submitError.value = ''
 
+  if (!session.value) {
+    submitError.value = 'Musisz byc zalogowany, zeby dodac opinie.'
+    return
+  }
+
   const payload = {
     ...newReview.value,
     value: newReview.value.value as number,
     title: newReview.value.title.trim(),
     content: newReview.value.content.trim(),
-    appUserId: newReview.value.appUserId.trim(),
+    appUserId: session.value.userId,
   }
 
   if (!canSubmitReview.value) {
-    submitError.value = 'Uzupelnij wymagane pola: ocena, album id, user id.'
+    submitError.value = 'Uzupelnij wymagane pola: ocena i album.'
     return
   }
 
   isSubmitting.value = true
 
   try {
-    const response = await fetch('/api/Review', {
+    const response = await authFetch('/api/Review', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -142,9 +178,16 @@ function showToast(message: string, type: 'success' | 'error') {
 }
 
 function openCreateModal(options?: { albumId?: number; value?: number | null }) {
+  if (!session.value) {
+    showToast('Zaloguj sie, zeby dodac opinie.', 'error')
+    activeTab.value = 'profile'
+    return
+  }
+
   submitError.value = ''
   modalHoverValue.value = 0
   newReview.value.value = options?.value ?? null
+  newReview.value.appUserId = session.value.userId
 
   if (options?.albumId !== undefined) {
     newReview.value.albumId = options.albumId
@@ -252,9 +295,10 @@ const albumsSummary = computed<AlbumSummary[]>(() => {
       const reviewsCount = albumReviews.length
       const total = albumReviews.reduce((acc, review) => acc + review.value, 0)
       const averageScore = total / reviewsCount
-      const latestReviewAt = albumReviews
+      const sortedDates = albumReviews
         .map((review) => review.createdAt)
-        .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
+        .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
+      const latestReviewAt = sortedDates[0] ?? ''
 
       return {
         albumId,
@@ -273,14 +317,59 @@ const albumOptions = computed(() => {
 })
 
 const canSubmitReview = computed(() => {
-  const hasValidValue = newReview.value.value >= 1 && newReview.value.value <= 10
+  const rating = newReview.value.value
+  const hasValidValue = rating != null && rating >= 1 && rating <= 10
   const hasAlbumId = Number.isFinite(newReview.value.albumId) && newReview.value.albumId > 0
-  const hasUserId = newReview.value.appUserId.trim().length > 0
+  const loggedIn = Boolean(session.value)
 
-  return hasValidValue && hasAlbumId && hasUserId && albumOptions.value.length > 0
+  return hasValidValue && hasAlbumId && loggedIn && albumOptions.value.length > 0
 })
 
-onMounted(fetchReviews)
+async function handleLogin() {
+  loginError.value = ''
+  isLoginSubmitting.value = true
+  try {
+    session.value = await login(loginEmail.value.trim(), loginPassword.value)
+    loginPassword.value = ''
+    showToast('Zalogowano.', 'success')
+  } catch (err) {
+    loginError.value = err instanceof Error ? err.message : 'Logowanie nie powiodlo sie.'
+  } finally {
+    isLoginSubmitting.value = false
+  }
+}
+
+async function handleRegister() {
+  registerError.value = ''
+  registerSuccess.value = ''
+  isRegisterSubmitting.value = true
+  try {
+    await register({
+      email: registerEmail.value.trim(),
+      username: registerUsername.value.trim(),
+      password: registerPassword.value,
+      confirmPassword: registerConfirm.value,
+    })
+    registerSuccess.value = 'Konto utworzone. Mozesz sie zalogowac.'
+    registerPassword.value = ''
+    registerConfirm.value = ''
+  } catch (err) {
+    registerError.value = err instanceof Error ? err.message : 'Rejestracja nie powiodla sie.'
+  } finally {
+    isRegisterSubmitting.value = false
+  }
+}
+
+function handleLogout() {
+  clearSession()
+  session.value = null
+  showToast('Wylogowano.', 'success')
+}
+
+onMounted(() => {
+  session.value = loadSession()
+  fetchReviews()
+})
 </script>
 
 <template>
@@ -301,6 +390,12 @@ onMounted(fetchReviews)
             @click="activeTab = tab.id"
           >
             {{ tab.label }}
+          </button>
+          <span v-if="session" class="nav-user" title="Zalogowany uzytkownik">
+            {{ session.email || session.userId.slice(0, 8) + '…' }}
+          </span>
+          <button v-if="session" class="tab-btn ghost" type="button" @click="handleLogout">
+            Wyloguj
           </button>
         </div>
       </div>
@@ -390,7 +485,7 @@ onMounted(fetchReviews)
                   :aria-label="`Ustaw ${star} gwiazdek i dodaj recenzje`"
                   @mousemove="onAlbumStarHover($event, album.albumId, star)"
                   @mouseenter="onAlbumStarHover($event, album.albumId, star)"
-                  @focus="onAlbumStarHover($event, album.albumId, star)"
+                  @focus="hoveredAlbumId = album.albumId; hoveredAlbumValue = star * 2"
                   @click="openCreateModalForAlbum(album.albumId, hoveredAlbumValue || star * 2)"
                 >
                   ★
@@ -401,10 +496,98 @@ onMounted(fetchReviews)
         </ul>
       </template>
 
-      <section v-else class="state-card">
-        Tutaj potem cos bedzie - zakladka
-        {{ tabs.find((tab) => tab.id === activeTab)?.label }}.
-      </section>
+      <template v-else-if="activeTab === 'search'">
+        <header class="top-bar">
+          <h1>Szukaj</h1>
+        </header>
+        <section class="state-card">Wkrotce wyszukiwarka albumow (Discogs).</section>
+      </template>
+
+      <template v-else-if="activeTab === 'profile'">
+        <header class="top-bar">
+          <h1>Profil</h1>
+        </header>
+
+        <section v-if="session" class="auth-card logged-in">
+          <p class="auth-lead">Jestes zalogowany jako <strong>{{ session.email }}</strong></p>
+          <p class="auth-meta">ID konta: <code>{{ session.userId }}</code></p>
+          <button class="secondary-btn" type="button" @click="handleLogout">Wyloguj</button>
+        </section>
+
+        <div v-else class="auth-grid">
+          <section class="auth-card">
+            <h2>Logowanie</h2>
+            <form class="auth-form" @submit.prevent="handleLogin">
+              <label>
+                E-mail
+                <input v-model="loginEmail" type="email" autocomplete="username" required />
+              </label>
+              <label>
+                Haslo
+                <input
+                  v-model="loginPassword"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+                />
+              </label>
+              <button
+                class="primary-btn"
+                type="submit"
+                :disabled="isLoginSubmitting"
+              >
+                {{ isLoginSubmitting ? 'Logowanie…' : 'Zaloguj' }}
+              </button>
+              <p v-if="loginError" class="form-message error">{{ loginError }}</p>
+            </form>
+          </section>
+
+          <section class="auth-card">
+            <h2>Rejestracja</h2>
+            <form class="auth-form" @submit.prevent="handleRegister">
+              <label>
+                E-mail
+                <input v-model="registerEmail" type="email" autocomplete="email" required />
+              </label>
+              <label>
+                Nazwa uzytkownika
+                <input v-model="registerUsername" type="text" minlength="3" required />
+              </label>
+              <label>
+                Haslo (min. 8 znakow)
+                <input
+                  v-model="registerPassword"
+                  type="password"
+                  autocomplete="new-password"
+                  minlength="8"
+                  required
+                />
+              </label>
+              <label>
+                Powtorz haslo
+                <input
+                  v-model="registerConfirm"
+                  type="password"
+                  autocomplete="new-password"
+                  minlength="8"
+                  required
+                />
+              </label>
+              <button
+                class="primary-btn"
+                type="submit"
+                :disabled="isRegisterSubmitting"
+              >
+                {{ isRegisterSubmitting ? 'Tworzenie konta…' : 'Zarejestruj' }}
+              </button>
+              <p v-if="registerError" class="form-message error">{{ registerError }}</p>
+              <p v-if="registerSuccess" class="form-message success">{{ registerSuccess }}</p>
+            </form>
+          </section>
+        </div>
+      </template>
+
+      <section v-else class="state-card">Nieznana zakladka.</section>
     </main>
 
     <div v-if="isCreateModalOpen" class="modal-overlay" @click.self="isCreateModalOpen = false">
@@ -453,10 +636,9 @@ onMounted(fetchReviews)
               </select>
             </label>
 
-            <label>
-              <span class="label-inline">User ID <span class="required-mark">*</span></span>
-              <input v-model="newReview.appUserId" type="text" placeholder="frontend-user" />
-            </label>
+            <p v-if="session" class="form-account-hint">
+              Konto: <strong>{{ session.email }}</strong>
+            </p>
           </div>
 
           <label>

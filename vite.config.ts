@@ -12,6 +12,11 @@ export default defineConfig({
   ],
   server: {
     proxy: {
+      '/api/Auth': {
+        target: 'http://localhost:5003',
+        changeOrigin: true,
+        secure: false,
+      },
       '/api': {
         target: 'http://localhost:5210',
         changeOrigin: true,

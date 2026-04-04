@@ -575,6 +575,94 @@ h1 {
   font-size: 12px;
 }
 
+.nav-user {
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+  padding: 6px 10px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-btn.ghost {
+  border: 1px solid rgba(148, 163, 184, 0.6);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.auth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.auth-card {
+  border: 1px solid rgba(203, 213, 225, 0.8);
+  border-radius: 16px;
+  padding: 22px;
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.auth-card h2 {
+  margin: 0 0 16px;
+  font-size: 18px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.auth-form input {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.auth-lead {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.auth-meta {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.auth-meta code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.form-message.success {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.form-account-hint {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+  grid-column: 1 / -1;
+}
+
 @media (max-width: 720px) {
   .top-bar {
     align-items: stretch;

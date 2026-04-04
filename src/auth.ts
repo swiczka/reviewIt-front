@@ -1,0 +1,271 @@
+const STORAGE_KEY = 'reviewit_auth_session'
+
+/** Seconds before JWT exp when we proactively refresh */
+const REFRESH_LEEWAY_SEC = 120
+
+export type AuthSession = {
+  token: string
+  userId: string
+  email: string
+}
+
+type AuthResponseJson = {
+  token?: string
+  Token?: string
+  id?: string
+  Id?: string
+  email?: string
+  Email?: string
+}
+
+let sessionGetter: () => AuthSession | null = () => loadSession()
+let sessionSetter: (s: AuthSession | null) => void = () => {}
+
+export function configureAuth(
+  get: () => AuthSession | null,
+  set: (s: AuthSession | null) => void,
+) {
+  sessionGetter = get
+  sessionSetter = set
+}
+
+function parseApiError(status: number, body: string): string {
+  const trimmed = body.trim()
+  if (!trimmed) return `HTTP ${status}`
+
+  try {
+    const json = JSON.parse(trimmed) as {
+      title?: string
+      Title?: string
+      detail?: string
+      Detail?: string
+      message?: string
+      Message?: string
+      errors?: Record<string, string[]>
+      Errors?: Record<string, string[]>
+    }
+    const title = json.title ?? json.Title
+    const detail = json.detail ?? json.Detail
+    const message = json.message ?? json.Message
+    const errors = json.errors ?? json.Errors
+    if (errors && typeof errors === 'object') {
+      const parts = Object.entries(errors).flatMap(([k, v]) =>
+        Array.isArray(v) ? v.map((m) => `${k}: ${m}`) : [],
+      )
+      if (parts.length) return parts.join('; ')
+    }
+    return (title ?? detail ?? message ?? trimmed).slice(0, 500)
+  } catch {
+    return trimmed.slice(0, 500)
+  }
+}
+
+export function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AuthSession>
+    if (parsed?.token && parsed?.userId) {
+      return {
+        token: parsed.token,
+        userId: parsed.userId,
+        email: parsed.email ?? '',
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
+export function saveSession(session: AuthSession): void {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+}
+
+export function clearSession(): void {
+  localStorage.removeItem(STORAGE_KEY)
+}
+
+function normalizeAuthResponse(data: AuthResponseJson): AuthSession | null {
+  const token = data.token ?? data.Token
+  const id = data.id ?? data.Id
+  const email = data.email ?? data.Email ?? ''
+  if (!token || !id) return null
+  return { token, userId: id, email }
+}
+
+function getJwtExpMs(token: string): number | null {
+  try {
+    const parts = token.split('.')
+    const payload = parts[1]
+    if (parts.length !== 3 || !payload) return null
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const json = JSON.parse(atob(base64)) as { exp?: number }
+    if (typeof json.exp !== 'number') return null
+    return json.exp * 1000
+  } catch {
+    return null
+  }
+}
+
+function shouldRefreshAccessToken(token: string): boolean {
+  const expMs = getJwtExpMs(token)
+  if (expMs === null) return false
+  return Date.now() >= expMs - REFRESH_LEEWAY_SEC * 1000
+}
+
+let refreshInFlight: Promise<AuthSession | null> | null = null
+
+async function refreshAccessToken(session: AuthSession): Promise<AuthSession | null> {
+  const response = await fetch('/api/Auth/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ token: session.token }),
+  })
+
+  const text = await response.text()
+
+  if (!response.ok) {
+    clearSession()
+    sessionSetter(null)
+    return null
+  }
+
+  let data: AuthResponseJson
+  try {
+    data = JSON.parse(text) as AuthResponseJson
+  } catch {
+    clearSession()
+    sessionSetter(null)
+    return null
+  }
+
+  const next = normalizeAuthResponse(data)
+  if (!next) {
+    clearSession()
+    sessionSetter(null)
+    return null
+  }
+
+  saveSession(next)
+  sessionSetter(next)
+  return next
+}
+
+async function refreshWithLock(session: AuthSession): Promise<AuthSession | null> {
+  if (refreshInFlight) {
+    return refreshInFlight
+  }
+  refreshInFlight = refreshAccessToken(session).finally(() => {
+    refreshInFlight = null
+  })
+  return refreshInFlight
+}
+
+/**
+ * Bearer + cookies; refresh ~2 min before exp; on 401 retry once after refresh.
+ */
+export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  let session = sessionGetter()
+
+  if (!session?.token) {
+    return fetch(input, { ...init, credentials: 'include' })
+  }
+
+  if (shouldRefreshAccessToken(session.token)) {
+    const refreshed = await refreshWithLock(session)
+    if (refreshed) {
+      session = refreshed
+    }
+  }
+
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', `Bearer ${session.token}`)
+
+  let response = await fetch(input, {
+    ...init,
+    headers,
+    credentials: 'include',
+  })
+
+  if (response.status === 401) {
+    const latest = sessionGetter() ?? session
+    if (!latest?.token) {
+      clearSession()
+      sessionSetter(null)
+      return response
+    }
+
+    const afterRefresh = await refreshWithLock(latest)
+    if (!afterRefresh) {
+      return response
+    }
+
+    const retryHeaders = new Headers(init.headers)
+    retryHeaders.set('Authorization', `Bearer ${afterRefresh.token}`)
+    response = await fetch(input, {
+      ...init,
+      headers: retryHeaders,
+      credentials: 'include',
+    })
+  }
+
+  return response
+}
+
+export async function login(email: string, password: string): Promise<AuthSession> {
+  const response = await fetch('/api/Auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ email, password }),
+  })
+
+  const text = await response.text()
+
+  if (!response.ok) {
+    throw new Error(parseApiError(response.status, text))
+  }
+
+  let data: AuthResponseJson
+  try {
+    data = JSON.parse(text) as AuthResponseJson
+  } catch {
+    throw new Error('Niepoprawna odpowiedź serwera (nie JSON).')
+  }
+
+  const session = normalizeAuthResponse(data)
+  if (!session) {
+    throw new Error('Niepoprawna odpowiedź serwera (brak tokena lub id).')
+  }
+
+  saveSession(session)
+  sessionSetter(session)
+  return session
+}
+
+export async function register(payload: {
+  email: string
+  username: string
+  password: string
+  confirmPassword: string
+}): Promise<void> {
+  const response = await fetch('/api/Auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  })
+
+  const text = await response.text()
+
+  if (!response.ok) {
+    throw new Error(parseApiError(response.status, text))
+  }
+}
+
+export function authHeaders(session: AuthSession | null): HeadersInit {
+  if (!session?.token) return {}
+  return { Authorization: `Bearer ${session.token}` }
+}
