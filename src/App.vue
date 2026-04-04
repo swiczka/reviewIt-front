@@ -4,11 +4,23 @@ import {
   authFetch,
   clearSession,
   configureAuth,
+  formatApiError,
   loadSession,
   login,
+  readApiErrorMessage,
   register,
   type AuthSession,
 } from './auth'
+
+function messageFromUnknownError(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) {
+    return 'Brak polaczenia z serwerem. Sprawdz, czy API jest uruchomione i masz dostep do sieci.'
+  }
+  if (err instanceof Error && err.message) {
+    return err.message
+  }
+  return fallback
+}
 
 type Review = {
   id: number
@@ -51,6 +63,13 @@ type ReviewCreatePayload = {
   value: number | null
   content: string
   albumId: number
+  appUserId: string
+}
+
+type CommentRead = {
+  id: number
+  content: string
+  createdDate: string
   appUserId: string
 }
 
@@ -160,20 +179,12 @@ async function loadDiscogsSearch() {
       pageSize: String(DISCOGS_PAGE_SIZE),
     })
     const response = await fetch(`/api/Search/discogs?${params}`)
+    const discogsBody = await response.text()
     if (!response.ok) {
-      let message = `Blad serwera (${response.status})`
-      try {
-        const body = (await response.json()) as { message?: string }
-        if (body.message) {
-          message = body.message
-        }
-      } catch {
-        /* ignore */
-      }
-      throw new Error(message)
+      throw new Error(formatApiError(response.status, discogsBody))
     }
 
-    const data = (await response.json()) as DiscogsSearchResponse
+    const data = JSON.parse(discogsBody) as DiscogsSearchResponse
     discogsItems.value = Array.isArray(data.items) ? data.items : []
     discogsMeta.value = {
       currentPage: data.currentPage,
@@ -182,8 +193,7 @@ async function loadDiscogsSearch() {
       totalPages: data.totalPages,
     }
   } catch (err) {
-    discogsError.value =
-      err instanceof Error ? err.message : 'Nie udalo sie pobrac wynikow z Discogs.'
+    discogsError.value = messageFromUnknownError(err, 'Nie udalo sie pobrac wynikow z Discogs.')
     discogsItems.value = []
     console.error(err)
   } finally {
@@ -224,12 +234,12 @@ async function fetchReviews() {
   try {
     const response = await fetch('/api/Review')
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
+      throw new Error(await readApiErrorMessage(response))
     }
 
     reviews.value = await response.json()
   } catch (err) {
-    error.value = 'Nie udalo sie pobrac recenzji.'
+    error.value = messageFromUnknownError(err, 'Nie udalo sie pobrac recenzji.')
     console.error(err)
   } finally {
     isLoading.value = false
@@ -269,7 +279,10 @@ async function submitReview() {
     })
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
+      const msg = await readApiErrorMessage(response)
+      submitError.value = msg
+      showToast(msg, 'error')
+      return
     }
 
     showToast('Opinia zostala dodana.', 'success')
@@ -280,8 +293,11 @@ async function submitReview() {
     sortMode.value = 'newest'
     await fetchReviews()
   } catch (err) {
-    submitError.value = 'Nie udalo sie dodac opinii.'
-    showToast('Nie udalo sie dodac opinii.', 'error')
+    const msg = messageFromUnknownError(err, 'Nie udalo sie dodac opinii.')
+    if (!submitError.value) {
+      submitError.value = msg
+    }
+    showToast(submitError.value || msg, 'error')
     console.error(err)
   } finally {
     isSubmitting.value = false
@@ -510,6 +526,100 @@ function openCreateModalFromAlbumDetail() {
   openCreateModal({ albumId: id })
 }
 
+const reviewDetailReview = ref<Review | null>(null)
+const reviewDetailComments = ref<CommentRead[]>([])
+const reviewDetailLoading = ref(false)
+const reviewDetailError = ref('')
+const newCommentContent = ref('')
+const isCommentSubmitting = ref(false)
+const commentSubmitError = ref('')
+
+async function fetchCommentsForReview(reviewId: number) {
+  reviewDetailLoading.value = true
+  reviewDetailError.value = ''
+  try {
+    const response = await fetch(`/api/Comment/review/${reviewId}`)
+    if (!response.ok) {
+      throw new Error(await readApiErrorMessage(response))
+    }
+    const data = (await response.json()) as CommentRead[]
+    reviewDetailComments.value = Array.isArray(data) ? data : []
+    reviewDetailComments.value.sort(
+      (a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime(),
+    )
+  } catch (err) {
+    reviewDetailError.value = messageFromUnknownError(err, 'Nie udalo sie pobrac komentarzy.')
+    reviewDetailComments.value = []
+    console.error(err)
+  } finally {
+    reviewDetailLoading.value = false
+  }
+}
+
+function openReviewDetail(review: Review) {
+  reviewDetailReview.value = review
+  newCommentContent.value = ''
+  commentSubmitError.value = ''
+  void fetchCommentsForReview(review.id)
+}
+
+function closeReviewDetail() {
+  reviewDetailReview.value = null
+  reviewDetailComments.value = []
+  reviewDetailError.value = ''
+  newCommentContent.value = ''
+  commentSubmitError.value = ''
+}
+
+function goToProfileFromReviewDetail() {
+  closeReviewDetail()
+  activeTab.value = 'profile'
+}
+
+async function submitComment() {
+  commentSubmitError.value = ''
+  if (!session.value || !reviewDetailReview.value) {
+    commentSubmitError.value = 'Musisz byc zalogowany.'
+    return
+  }
+  const content = newCommentContent.value.trim()
+  if (!content) {
+    commentSubmitError.value = 'Wpisz tresc komentarza.'
+    return
+  }
+
+  isCommentSubmitting.value = true
+  try {
+    const response = await authFetch('/api/Comment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content,
+        appUserId: session.value.userId,
+        reviewId: reviewDetailReview.value.id,
+      }),
+    })
+    if (!response.ok) {
+      const msg = await readApiErrorMessage(response)
+      commentSubmitError.value = msg
+      showToast(msg, 'error')
+      return
+    }
+    newCommentContent.value = ''
+    await fetchCommentsForReview(reviewDetailReview.value.id)
+    showToast('Komentarz dodany.', 'success')
+  } catch (err) {
+    const msg = messageFromUnknownError(err, 'Nie udalo sie dodac komentarza.')
+    if (!commentSubmitError.value) {
+      commentSubmitError.value = msg
+    }
+    showToast(commentSubmitError.value || msg, 'error')
+    console.error(err)
+  } finally {
+    isCommentSubmitting.value = false
+  }
+}
+
 const albumOptions = computed(() => {
   return albumsSummary.value
     .map((album) => album.albumId)
@@ -637,7 +747,16 @@ onMounted(() => {
         <section v-else-if="reviews.length === 0" class="state-card">Brak recenzji.</section>
 
         <ul v-else class="review-list">
-          <li v-for="review in sortedReviews" :key="review.id" class="review-card">
+          <li
+            v-for="review in sortedReviews"
+            :key="review.id"
+            class="review-card review-card--openable"
+            role="button"
+            tabindex="0"
+            @click="openReviewDetail(review)"
+            @keydown.enter.prevent="openReviewDetail(review)"
+            @keydown.space.prevent="openReviewDetail(review)"
+          >
             <div class="card-header">
               <h2>{{ review.title }}</h2>
               <div class="rating-stars" :aria-label="`Ocena ${review.value} na 10`">
@@ -651,11 +770,21 @@ onMounted(() => {
                 </span>
               </div>
             </div>
-            <p>{{ review.content }}</p>
+            <p class="review-card-snippet">{{ review.content }}</p>
             <div class="meta">
               <span>albumId: {{ review.albumId }}</span>
               <span>user: {{ review.appUserId }}</span>
               <span>{{ formatDate(review.createdAt) }}</span>
+            </div>
+            <p class="review-card-hint">Kliknij karte, aby zobaczyc pelna opinie i dodac komentarz.</p>
+            <div class="review-card-footer" @click.stop>
+              <button
+                type="button"
+                class="secondary-btn review-card-skomentuj"
+                @click="openReviewDetail(review)"
+              >
+                Skomentuj
+              </button>
             </div>
           </li>
         </ul>
@@ -1016,7 +1145,16 @@ onMounted(() => {
         </div>
 
         <ul v-if="albumDetailReviews.length > 0" class="album-detail-review-grid">
-          <li v-for="rev in albumDetailReviews" :key="rev.id" class="album-detail-review-tile">
+          <li
+            v-for="rev in albumDetailReviews"
+            :key="rev.id"
+            class="album-detail-review-tile album-detail-review-tile--openable"
+            role="button"
+            tabindex="0"
+            @click="openReviewDetail(rev)"
+            @keydown.enter.prevent="openReviewDetail(rev)"
+            @keydown.space.prevent="openReviewDetail(rev)"
+          >
             <div class="album-detail-review-top">
               <h3 class="album-detail-review-title">{{ rev.title.trim() || 'Bez tytulu' }}</h3>
               <div class="rating-stars album-detail-stars" :aria-label="`Ocena ${rev.value} na 10`">
@@ -1046,6 +1184,107 @@ onMounted(() => {
               : 'Brak recenzji do wyswietlenia.'
           }}
         </p>
+      </section>
+    </div>
+
+    <div
+      v-if="reviewDetailReview"
+      class="modal-overlay review-detail-overlay"
+      @click.self="closeReviewDetail"
+    >
+      <section class="modal-card review-detail-sheet" @click.stop>
+        <header class="review-detail-head">
+          <div class="review-detail-head-text">
+            <p class="eyebrow">Recenzja</p>
+            <h2 class="review-detail-title">{{ reviewDetailReview.title || 'Bez tytulu' }}</h2>
+            <div
+              class="rating-stars review-detail-stars-big"
+              :aria-label="`Ocena ${reviewDetailReview.value} na 10`"
+            >
+              <span
+                v-for="star in 5"
+                :key="`rd-${reviewDetailReview.id}-s${star}`"
+                class="star"
+                :class="getStarClass(star, reviewDetailReview.value)"
+              >
+                ★
+              </span>
+              <span class="review-detail-score-num">{{ reviewDetailReview.value }}/10</span>
+            </div>
+            <div class="review-detail-meta">
+              <span>Album ID: {{ reviewDetailReview.albumId }}</span>
+              <span>Uzytkownik: {{ reviewDetailReview.appUserId }}</span>
+              <span>{{ formatDate(reviewDetailReview.createdAt) }}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="album-detail-close"
+            aria-label="Zamknij"
+            @click="closeReviewDetail"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="review-detail-content">
+          {{ reviewDetailReview.content || '—' }}
+        </div>
+
+        <section class="review-detail-compose" aria-label="Dodaj komentarz pod opinia">
+          <h3 class="review-detail-compose-title">Komentarz pod ta opinia</h3>
+          <form
+            v-if="session"
+            class="review-detail-comment-form"
+            @submit.prevent="submitComment"
+          >
+            <label class="review-detail-comment-label" for="new-comment">Twoja wiadomosc</label>
+            <textarea
+              id="new-comment"
+              v-model="newCommentContent"
+              class="review-detail-comment-input"
+              rows="3"
+              maxlength="4000"
+              placeholder="Napisz komentarz pod opinia..."
+            />
+            <div class="review-detail-comment-actions">
+              <button
+                type="submit"
+                class="primary-btn"
+                :disabled="isCommentSubmitting || !newCommentContent.trim()"
+              >
+                {{ isCommentSubmitting ? 'Wysylanie…' : 'Opublikuj komentarz' }}
+              </button>
+            </div>
+            <p v-if="commentSubmitError" class="form-message error">{{ commentSubmitError }}</p>
+          </form>
+          <p v-else class="review-detail-compose-login">
+            <button type="button" class="link-like-btn" @click="goToProfileFromReviewDetail">
+              Zaloguj sie
+            </button>
+            , zeby dodac komentarz pod ta opinia.
+          </p>
+        </section>
+
+        <section class="review-detail-comments-section">
+          <h3 class="review-detail-comments-title">Komentarze</h3>
+          <p v-if="reviewDetailLoading" class="review-detail-comments-state">Ladowanie komentarzy…</p>
+          <p v-else-if="reviewDetailError" class="review-detail-comments-state error">
+            {{ reviewDetailError }}
+          </p>
+          <ul v-else-if="reviewDetailComments.length > 0" class="review-detail-comment-list">
+            <li v-for="c in reviewDetailComments" :key="c.id" class="review-detail-comment">
+              <div class="review-detail-comment-head">
+                <span class="review-detail-comment-user" :title="c.appUserId">{{
+                  c.appUserId.length > 12 ? c.appUserId.slice(0, 10) + '…' : c.appUserId
+                }}</span>
+                <span class="review-detail-comment-date">{{ formatDate(c.createdDate) }}</span>
+              </div>
+              <p class="review-detail-comment-body">{{ c.content }}</p>
+            </li>
+          </ul>
+          <p v-else class="review-detail-comments-state">Brak komentarzy.</p>
+        </section>
       </section>
     </div>
 

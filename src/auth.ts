@@ -60,6 +60,55 @@ function parseApiError(status: number, body: string): string {
   }
 }
 
+/** Domyślny komunikat po polsku, gdy API nie zwraca treści lub jest generyczna. */
+export function defaultMessageForHttpStatus(status: number): string {
+  switch (status) {
+    case 400:
+      return 'Nieprawidłowe żądanie. Sprawdź wprowadzone dane.'
+    case 401:
+      return 'Sesja wygasła lub nie jesteś zalogowany. Zaloguj się ponownie.'
+    case 403:
+      return 'Brak uprawnień do tej operacji.'
+    case 404:
+      return 'Nie znaleziono zasobu.'
+    case 408:
+      return 'Przekroczono czas oczekiwania na serwer.'
+    case 409:
+      return 'Konflikt danych (np. duplikat rekordu).'
+    case 422:
+      return 'Niepoprawne dane wejściowe.'
+    case 429:
+      return 'Zbyt wiele żądań. Spróbuj ponownie za chwilę.'
+    default:
+      if (status >= 500) {
+        return 'Błąd serwera. Spróbuj ponownie później.'
+      }
+      if (status >= 400) {
+        return `Żądanie nie powiodło się (kod ${status}).`
+      }
+      return `HTTP ${status}`
+  }
+}
+
+/**
+ * Łączy treść odpowiedzi API z sensownym komunikatem po polsku.
+ * Gdy serwer zwraca pusty lub generyczny tekst, używa `defaultMessageForHttpStatus`.
+ */
+export function formatApiError(status: number, body: string): string {
+  const parsed = parseApiError(status, body)
+  const looksGeneric = parsed === `HTTP ${status}` || parsed.trim() === ''
+  if (!looksGeneric) {
+    return parsed
+  }
+  return defaultMessageForHttpStatus(status)
+}
+
+/** Czyta body odpowiedzi (zużywa strumień) i zwraca komunikat dla użytkownika. */
+export async function readApiErrorMessage(response: Response): Promise<string> {
+  const text = await response.text()
+  return formatApiError(response.status, text)
+}
+
 export function loadSession(): AuthSession | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -225,7 +274,7 @@ export async function login(email: string, password: string): Promise<AuthSessio
   const text = await response.text()
 
   if (!response.ok) {
-    throw new Error(parseApiError(response.status, text))
+    throw new Error(formatApiError(response.status, text))
   }
 
   let data: AuthResponseJson
@@ -261,7 +310,7 @@ export async function register(payload: {
   const text = await response.text()
 
   if (!response.ok) {
-    throw new Error(parseApiError(response.status, text))
+    throw new Error(formatApiError(response.status, text))
   }
 }
 
