@@ -7,6 +7,8 @@ export type AuthSession = {
   token: string
   userId: string
   email: string
+  /** Nazwy ról z Identity (User, Moderator, Admin) */
+  roles: string[]
 }
 
 type AuthResponseJson = {
@@ -16,6 +18,8 @@ type AuthResponseJson = {
   Id?: string
   email?: string
   Email?: string
+  roles?: string[]
+  Roles?: string[]
 }
 
 let sessionGetter: () => AuthSession | null = () => loadSession()
@@ -115,10 +119,13 @@ export function loadSession(): AuthSession | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<AuthSession>
     if (parsed?.token && parsed?.userId) {
+      const rolesRaw = parsed.roles
+      const roles = Array.isArray(rolesRaw) ? rolesRaw.filter((r): r is string => typeof r === 'string') : []
       return {
         token: parsed.token,
         userId: parsed.userId,
         email: parsed.email ?? '',
+        roles,
       }
     }
   } catch {
@@ -139,8 +146,22 @@ function normalizeAuthResponse(data: AuthResponseJson): AuthSession | null {
   const token = data.token ?? data.Token
   const id = data.id ?? data.Id
   const email = data.email ?? data.Email ?? ''
+  const rawRoles = data.roles ?? data.Roles
+  const roles = Array.isArray(rawRoles) ? rawRoles.filter((r): r is string => typeof r === 'string') : []
   if (!token || !id) return null
-  return { token, userId: id, email }
+  return { token, userId: id, email, roles }
+}
+
+export function sessionHasRole(session: AuthSession | null, role: string): boolean {
+  return Boolean(session?.roles?.includes(role))
+}
+
+export function sessionCanDeleteAnyComment(session: AuthSession | null): boolean {
+  return sessionHasRole(session, 'Admin') || sessionHasRole(session, 'Moderator')
+}
+
+export function sessionIsAdmin(session: AuthSession | null): boolean {
+  return sessionHasRole(session, 'Admin')
 }
 
 function getJwtExpMs(token: string): number | null {

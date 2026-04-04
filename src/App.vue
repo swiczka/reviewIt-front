@@ -9,6 +9,9 @@ import {
   login,
   readApiErrorMessage,
   register,
+  saveSession,
+  sessionCanDeleteAnyComment,
+  sessionIsAdmin,
   type AuthSession,
 } from './auth'
 
@@ -78,6 +81,14 @@ type ProfileInfo = {
   id: string
   username: string
   email?: string | null
+  roles?: string[]
+}
+
+type AdminUserRow = {
+  id: string
+  email: string
+  username: string
+  roles: string[]
 }
 
 const reviews = ref<Review[]>([])
@@ -123,6 +134,10 @@ const profileInfo = ref<ProfileInfo | null>(null)
 const profileComments = ref<CommentRead[]>([])
 const profileLoading = ref(false)
 const profileError = ref('')
+
+const adminUsers = ref<AdminUserRow[]>([])
+const adminLoading = ref(false)
+const adminError = ref('')
 
 const newReview = ref<ReviewCreatePayload>({
   title: '',
@@ -440,6 +455,15 @@ function reviewTitleForId(reviewId: number): string {
   return t || `Recenzja #${reviewId}`
 }
 
+function rolesEqual(a: string[] | undefined, b: string[] | undefined): boolean {
+  const aa = a ?? []
+  const bb = b ?? []
+  if (aa.length !== bb.length) {
+    return false
+  }
+  return aa.every((x, i) => x === bb[i])
+}
+
 async function loadProfile() {
   const s = session.value
   if (!s) {
@@ -455,7 +479,13 @@ async function loadProfile() {
     if (!meRes.ok) {
       throw new Error(await readApiErrorMessage(meRes))
     }
-    profileInfo.value = (await meRes.json()) as ProfileInfo
+    const me = (await meRes.json()) as ProfileInfo
+    profileInfo.value = me
+    if (Array.isArray(me.roles) && !rolesEqual(s.roles, me.roles)) {
+      const next: AuthSession = { ...s, roles: me.roles }
+      session.value = next
+      saveSession(next)
+    }
 
     const cRes = await authFetch('/api/Comment/me')
     if (!cRes.ok) {
@@ -506,9 +536,122 @@ async function openReviewById(reviewId: number) {
   openReviewDetail(rev)
 }
 
-watch([activeTab, session], () => {
+async function fetchAdminUsers() {
+  if (!sessionIsAdmin(session.value)) {
+    adminUsers.value = []
+    return
+  }
+  adminLoading.value = true
+  adminError.value = ''
+  try {
+    const r = await authFetch('/api/Admin/users')
+    if (!r.ok) {
+      throw new Error(await readApiErrorMessage(r))
+    }
+    const raw = (await r.json()) as unknown
+    adminUsers.value = Array.isArray(raw) ? (raw as AdminUserRow[]) : []
+  } catch (err) {
+    adminError.value = messageFromUnknownError(err, 'Nie udalo sie pobrac listy uzytkownikow.')
+    console.error(err)
+  } finally {
+    adminLoading.value = false
+  }
+}
+
+async function adminAssignRole(userId: string, roleName: string) {
+  const r = await authFetch(`/api/Admin/users/${encodeURIComponent(userId)}/roles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roleName }),
+  })
+  if (!r.ok) {
+    showToast(await readApiErrorMessage(r), 'error')
+    return
+  }
+  showToast('Rola zostala przypisana.', 'success')
+  await fetchAdminUsers()
+}
+
+async function adminRemoveRole(userId: string, roleName: string) {
+  const r = await authFetch(
+    `/api/Admin/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleName)}`,
+    { method: 'DELETE' },
+  )
+  if (!r.ok) {
+    showToast(await readApiErrorMessage(r), 'error')
+    return
+  }
+  showToast('Rola zostala usunieta.', 'success')
+  await fetchAdminUsers()
+}
+
+function rolesAvailableToAdd(user: AdminUserRow): string[] {
+  return ['User', 'Moderator', 'Admin'].filter((r) => !user.roles.includes(r))
+}
+
+function onAdminSelectRole(user: AdminUserRow, event: Event) {
+  const sel = event.target as HTMLSelectElement
+  const v = sel.value
+  if (!v) {
+    return
+  }
+  void adminAssignRole(user.id, v).then(() => {
+    sel.value = ''
+  })
+}
+
+function roleLabel(role: string): string {
+  switch (role) {
+    case 'Admin':
+      return 'Administrator'
+    case 'Moderator':
+      return 'Moderator'
+    case 'User':
+      return 'Uzytkownik'
+    default:
+      return role
+  }
+}
+
+function canDeleteComment(c: CommentRead): boolean {
+  const s = session.value
+  if (!s) {
+    return false
+  }
+  if (s.userId === c.appUserId) {
+    return true
+  }
+  return sessionCanDeleteAnyComment(s)
+}
+
+const isDeletingCommentId = ref<number | null>(null)
+
+async function deleteComment(commentId: number) {
+  const c = reviewDetailComments.value.find((x) => x.id === commentId)
+  if (!c || !canDeleteComment(c)) {
+    return
+  }
+  isDeletingCommentId.value = commentId
+  try {
+    const r = await authFetch(`/api/Comment/${commentId}`, { method: 'DELETE' })
+    if (!r.ok) {
+      showToast(await readApiErrorMessage(r), 'error')
+      return
+    }
+    reviewDetailComments.value = reviewDetailComments.value.filter((c) => c.id !== commentId)
+    await refreshMyComments()
+    showToast('Komentarz usuniety.', 'success')
+  } finally {
+    isDeletingCommentId.value = null
+  }
+}
+
+watch([activeTab, () => session.value?.userId], () => {
   if (activeTab.value === 'profile' && session.value) {
     void loadProfile()
+    if (sessionIsAdmin(session.value)) {
+      void fetchAdminUsers()
+    }
   }
 })
 
@@ -790,15 +933,14 @@ function handleLogout() {
   profileInfo.value = null
   profileComments.value = []
   profileError.value = ''
+  adminUsers.value = []
+  adminError.value = ''
   showToast('Wylogowano.', 'success')
 }
 
 onMounted(() => {
   session.value = loadSession()
   fetchReviews()
-  if (session.value) {
-    void loadProfile()
-  }
 })
 </script>
 
@@ -1125,6 +1267,22 @@ onMounted(() => {
                 <dt>Identyfikator konta</dt>
                 <dd><code class="profile-id-code">{{ session.userId }}</code></dd>
               </div>
+              <div class="profile-dl-row profile-dl-row--roles">
+                <dt>Role</dt>
+                <dd>
+                  <span
+                    v-for="role in profileInfo?.roles ?? session.roles ?? []"
+                    :key="role"
+                    class="role-chip"
+                    >{{ roleLabel(role) }}</span
+                  >
+                  <span
+                    v-if="(profileInfo?.roles ?? session.roles ?? []).length === 0"
+                    class="profile-empty-inline"
+                    >—</span
+                  >
+                </dd>
+              </div>
             </dl>
           </section>
 
@@ -1168,6 +1326,74 @@ onMounted(() => {
               </ul>
             </section>
           </div>
+
+          <section v-if="sessionIsAdmin(session)" class="auth-card profile-card admin-panel">
+            <h3 class="profile-card-title">Administracja — role uzytkownikow</h3>
+            <p class="profile-empty admin-panel-lead">
+              Jako administrator mozesz przypisywac i odbierac role: Uzytkownik (przegladanie, opinie),
+              Moderator (+ usuwanie dowolnych komentarzy), Administrator (+ ta panel).
+            </p>
+            <div class="admin-toolbar">
+              <button
+                type="button"
+                class="secondary-btn"
+                :disabled="adminLoading"
+                @click="fetchAdminUsers"
+              >
+                {{ adminLoading ? 'Ladowanie…' : 'Odswiez liste uzytkownikow' }}
+              </button>
+            </div>
+            <p v-if="adminError" class="form-message error">{{ adminError }}</p>
+            <div v-if="adminUsers.length > 0" class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>E-mail</th>
+                    <th>Nazwa</th>
+                    <th>Role</th>
+                    <th>Dodaj</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="u in adminUsers" :key="u.id">
+                    <td>{{ u.email }}</td>
+                    <td>{{ u.username }}</td>
+                    <td>
+                      <div class="admin-role-chips">
+                        <span v-for="role in u.roles" :key="`${u.id}-${role}`" class="role-chip role-chip--row">
+                          {{ roleLabel(role) }}
+                          <button
+                            type="button"
+                            class="role-chip-remove"
+                            :disabled="adminLoading"
+                            :aria-label="`Usun role ${role}`"
+                            @click="adminRemoveRole(u.id, role)"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      </div>
+                    </td>
+                    <td>
+                      <select
+                        v-if="rolesAvailableToAdd(u).length > 0"
+                        class="admin-role-select"
+                        :disabled="adminLoading"
+                        @change="onAdminSelectRole(u, $event)"
+                      >
+                        <option value="">Dodaj role…</option>
+                        <option v-for="r in rolesAvailableToAdd(u)" :key="r" :value="r">
+                          {{ roleLabel(r) }}
+                        </option>
+                      </select>
+                      <span v-else class="admin-all-roles">(wszystkie)</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else-if="!adminLoading" class="profile-empty">Brak danych — kliknij odswiezenie.</p>
+          </section>
         </template>
 
         <div v-else class="auth-grid">
@@ -1452,6 +1678,15 @@ onMounted(() => {
                   c.appUserId.length > 12 ? c.appUserId.slice(0, 10) + '…' : c.appUserId
                 }}</span>
                 <span class="review-detail-comment-date">{{ formatDate(c.createdDate) }}</span>
+                <button
+                  v-if="canDeleteComment(c)"
+                  type="button"
+                  class="review-detail-comment-delete"
+                  :disabled="isDeletingCommentId === c.id"
+                  @click="deleteComment(c.id)"
+                >
+                  {{ isDeletingCommentId === c.id ? '…' : 'Usun' }}
+                </button>
               </div>
               <p class="review-detail-comment-body">{{ c.content }}</p>
             </li>

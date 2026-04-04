@@ -678,8 +678,8 @@ h1 {
 .review-detail-comment-head {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 12px;
   margin-bottom: 6px;
   font-size: 11px;
   color: #94a3b8;
@@ -1593,6 +1593,134 @@ h1 {
 
 .profile-link-btn {
   font-size: 13px;
+}
+
+.profile-dl-row--roles dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-empty-inline {
+  color: #94a3b8;
+}
+
+.role-chip {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4338ca;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+}
+
+.admin-panel {
+  margin-top: 24px;
+}
+
+.admin-panel-lead {
+  margin-top: 0;
+}
+
+.admin-toolbar {
+  margin-bottom: 12px;
+}
+
+.admin-table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.admin-table th {
+  background: #f8fafc;
+  font-weight: 700;
+  color: #334155;
+}
+
+.admin-table tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.role-chip--row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+.role-chip-remove {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+
+.role-chip-remove:hover {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.admin-role-select {
+  min-width: 140px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  font-size: 13px;
+}
+
+.admin-all-roles {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.review-detail-comment-delete {
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.review-detail-comment-delete:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.review-detail-comment-delete:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 @media (max-width: 720px) {
