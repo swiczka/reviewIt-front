@@ -305,9 +305,13 @@ h1 {
   position: fixed;
   inset: 0;
   z-index: 40;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: safe center;
+  justify-content: center;
   padding: 18px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   background: rgba(15, 23, 42, 0.4);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -327,11 +331,16 @@ h1 {
 
 .modal-card {
   width: min(760px, 100%);
+  max-height: min(92vh, 960px);
   border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 18px;
   background: #fff;
   box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .modal-card h2 {
@@ -345,10 +354,13 @@ h1 {
 
 .album-detail-sheet {
   width: min(720px, 100%);
-  max-height: min(88vh, 900px);
+  max-height: min(92vh, 960px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .album-detail-head {
@@ -377,6 +389,11 @@ h1 {
   font-weight: 600;
 }
 
+.album-detail-sub--muted {
+  font-weight: 500;
+  color: #94a3b8;
+}
+
 .album-detail-close {
   flex-shrink: 0;
   width: 40px;
@@ -398,6 +415,81 @@ h1 {
 
 .album-detail-hero {
   padding: 12px 18px 0;
+}
+
+.album-detail-master-info {
+  padding: 0 18px 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.album-detail-section-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+.album-detail-genre--master {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.album-detail-notes {
+  margin-bottom: 4px;
+}
+
+.album-detail-notes-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #334155;
+  white-space: pre-wrap;
+}
+
+.album-detail-tracklist-wrap {
+  margin-top: 14px;
+}
+
+.album-detail-tracklist {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: track;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.album-detail-tracklist li {
+  display: grid;
+  grid-template-columns: 2.25rem 1fr auto;
+  gap: 8px 10px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.album-detail-tracklist li:last-child {
+  border-bottom: none;
+}
+
+.album-detail-track-pos {
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.album-detail-track-title {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.album-detail-track-dur {
+  font-variant-numeric: tabular-nums;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .album-detail-cover {
@@ -450,7 +542,6 @@ h1 {
   list-style: none;
   margin: 0;
   padding: 14px 18px 18px;
-  overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
@@ -548,10 +639,13 @@ h1 {
 .modal-card.review-detail-sheet {
   padding: 0;
   width: min(640px, 100%);
-  max-height: min(90vh, 920px);
+  max-height: min(92vh, 960px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .review-detail-head {
@@ -984,10 +1078,18 @@ h1 {
 
 .album-header {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   margin-bottom: 10px;
+}
+
+.album-card-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #64748b;
+  font-weight: 500;
 }
 
 .meta.album-meta-stats {

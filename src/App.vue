@@ -61,6 +61,19 @@ type DiscogsSearchResponse = {
   totalItems: number
   totalPages: number
 }
+
+type DiscogsMasterDetail = {
+  id: number
+  title: string
+  year: number | null
+  artists: string[]
+  genres: string[]
+  styles: string[]
+  notes: string | null
+  coverImage: string | null
+  tracklist: { position: string; title: string; duration: string | null }[]
+}
+
 type ReviewCreatePayload = {
   title: string
   value: number | null
@@ -244,6 +257,11 @@ function onDiscogsCoverError(event: Event) {
   if (el.classList.contains('album-detail-cover')) {
     el.classList.add('album-detail-cover--fallback')
   }
+}
+
+function onAlbumCardCoverError(event: Event) {
+  const el = event.target as HTMLImageElement
+  el.src = '/record-logo.svg'
 }
 
 function discogsGenreLabel(item: DiscogsSearchItem): string {
@@ -730,6 +748,12 @@ const albumDetailAlbumId = ref<number | null>(null)
 /** Ustawiane przy otwarciu z wyniku Discogs — wtedy w modalu widać dane z sieci. */
 const albumDetailDiscogsItem = ref<DiscogsSearchItem | null>(null)
 
+/** Szczegóły mastera z Discogs (ID = albumId w aplikacji). null = brak / błąd API. */
+const discogsMasterById = ref<Record<number, DiscogsMasterDetail | null>>({})
+const discogsMasterLoading = ref<Record<number, boolean>>({})
+
+let albumsDiscogsPrefetchTimer: ReturnType<typeof setTimeout> | null = null
+
 const albumDetailSummary = computed(() => {
   const id = albumDetailAlbumId.value
   if (id == null) {
@@ -748,20 +772,142 @@ const albumDetailReviews = computed(() => {
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 })
 
+const albumDetailMaster = computed(() => {
+  const id = albumDetailAlbumId.value
+  if (id == null) {
+    return null
+  }
+  return discogsMasterById.value[id] ?? null
+})
+
+const albumDetailMasterLoading = computed(() => {
+  const id = albumDetailAlbumId.value
+  if (id == null) {
+    return false
+  }
+  return Boolean(discogsMasterLoading.value[id])
+})
+
+const albumDetailCoverSrc = computed(() => {
+  return (
+    albumDetailDiscogsItem.value?.coverImage ??
+    albumDetailMaster.value?.coverImage ??
+    '/record-logo.svg'
+  )
+})
+
+async function ensureDiscogsMaster(albumId: number) {
+  if (albumId in discogsMasterById.value) {
+    return
+  }
+  if (discogsMasterLoading.value[albumId]) {
+    return
+  }
+  discogsMasterLoading.value = { ...discogsMasterLoading.value, [albumId]: true }
+  try {
+    const r = await fetch(`/api/Search/discogs/master/${albumId}`)
+    if (!r.ok) {
+      discogsMasterById.value = { ...discogsMasterById.value, [albumId]: null }
+      return
+    }
+    const data = (await r.json()) as DiscogsMasterDetail
+    discogsMasterById.value = { ...discogsMasterById.value, [albumId]: data }
+  } catch {
+    discogsMasterById.value = { ...discogsMasterById.value, [albumId]: null }
+  } finally {
+    const next = { ...discogsMasterLoading.value }
+    delete next[albumId]
+    discogsMasterLoading.value = next
+  }
+}
+
+function albumCardTitle(album: AlbumSummary): string {
+  const m = discogsMasterById.value[album.albumId]
+  if (m?.title) {
+    return m.title
+  }
+  if (discogsMasterLoading.value[album.albumId]) {
+    return 'Ładowanie tytułu…'
+  }
+  return `Album #${album.albumId}`
+}
+
+function albumCardSubtitle(album: AlbumSummary): string {
+  const m = discogsMasterById.value[album.albumId]
+  if (!m) {
+    return ''
+  }
+  const parts: string[] = []
+  if (m.year != null) {
+    parts.push(String(m.year))
+  }
+  if (m.artists.length > 0) {
+    parts.push(m.artists.join(', '))
+  }
+  if (m.genres.length > 0) {
+    parts.push(m.genres.slice(0, 3).join(' · '))
+  } else if (m.styles.length > 0) {
+    parts.push(m.styles.slice(0, 3).join(' · '))
+  }
+  return parts.join(' · ')
+}
+
+function masterMetaLine(master: DiscogsMasterDetail): string {
+  const parts: string[] = []
+  if (master.year != null) {
+    parts.push(String(master.year))
+  }
+  if (master.artists.length > 0) {
+    parts.push(master.artists.join(', '))
+  }
+  return parts.join(' · ')
+}
+
+function masterGenresStylesLine(master: DiscogsMasterDetail): string {
+  const g = master.genres ?? []
+  const s = master.styles ?? []
+  const bits = [...g, ...s].filter(Boolean)
+  return bits.slice(0, 8).join(' · ')
+}
+
 function openAlbumDetail(albumId: number) {
   albumDetailAlbumId.value = albumId
   albumDetailDiscogsItem.value = null
+  void ensureDiscogsMaster(albumId)
 }
 
 function openAlbumDetailFromDiscogs(item: DiscogsSearchItem) {
   albumDetailAlbumId.value = item.id
   albumDetailDiscogsItem.value = item
+  void ensureDiscogsMaster(item.id)
 }
 
 function closeAlbumDetail() {
   albumDetailAlbumId.value = null
   albumDetailDiscogsItem.value = null
 }
+
+watch(
+  [activeTab, filteredAlbumsSummary],
+  () => {
+    if (albumsDiscogsPrefetchTimer) {
+      clearTimeout(albumsDiscogsPrefetchTimer)
+    }
+    albumsDiscogsPrefetchTimer = setTimeout(() => {
+      albumsDiscogsPrefetchTimer = null
+      if (activeTab.value !== 'albums') {
+        return
+      }
+      for (const album of filteredAlbumsSummary.value.slice(0, 28)) {
+        const id = album.albumId
+        if (!(id in discogsMasterById.value) && !discogsMasterLoading.value[id]) {
+          void ensureDiscogsMaster(id)
+        }
+      }
+    }, 450)
+  },
+  { flush: 'post' },
+)
 
 function openCreateModalFromAlbumDetail() {
   const id = albumDetailAlbumId.value
@@ -1201,10 +1347,18 @@ onMounted(() => {
               @keydown.enter.prevent="openAlbumDetail(album.albumId)"
               @keydown.space.prevent="openAlbumDetail(album.albumId)"
             >
-              <img src="/record-logo.svg" alt="" class="album-cover" />
+              <img
+                :src="discogsMasterById[album.albumId]?.coverImage || '/record-logo.svg'"
+                alt=""
+                class="album-cover"
+                @error="onAlbumCardCoverError"
+              />
 
               <div class="album-header">
-                <h2>Album #{{ album.albumId }}</h2>
+                <h2>{{ albumCardTitle(album) }}</h2>
+                <p v-if="albumCardSubtitle(album)" class="album-card-sub">
+                  {{ albumCardSubtitle(album) }}
+                </p>
               </div>
 
               <div class="meta album-meta-stats">
@@ -1510,9 +1664,20 @@ onMounted(() => {
             </template>
             <template v-else-if="albumDetailSummary">
               <p class="eyebrow">Album</p>
-              <h2 class="album-detail-title">Album #{{ albumDetailSummary.albumId }}</h2>
+              <h2 class="album-detail-title">
+                {{
+                  albumDetailMaster?.title ||
+                  (albumDetailMasterLoading ? 'Ładowanie…' : `Album #${albumDetailSummary.albumId}`)
+                }}
+              </h2>
+              <p v-if="albumDetailMaster && masterMetaLine(albumDetailMaster)" class="album-detail-sub">
+                {{ masterMetaLine(albumDetailMaster) }}
+              </p>
+              <p v-else-if="albumDetailMasterLoading && !albumDetailMaster" class="album-detail-sub album-detail-sub--muted">
+                Pobieranie opisu z Discogs…
+              </p>
               <p class="album-detail-sub">
-                {{ albumDetailSummary.reviewsCount }} recenzji · srednia
+                ReviewIT: {{ albumDetailSummary.reviewsCount }} recenzji · srednia
                 {{ formatScore(albumDetailSummary.averageScore) }}/10
               </p>
             </template>
@@ -1530,12 +1695,39 @@ onMounted(() => {
         <div class="album-detail-hero">
           <img
             class="album-detail-cover"
-            :class="{ 'album-detail-cover--discogs': Boolean(albumDetailDiscogsItem?.coverImage) }"
-            :src="albumDetailDiscogsItem?.coverImage || '/record-logo.svg'"
+            :class="{
+              'album-detail-cover--discogs': Boolean(
+                albumDetailDiscogsItem?.coverImage || albumDetailMaster?.coverImage,
+              ),
+            }"
+            :src="albumDetailCoverSrc"
             alt=""
             @error="onDiscogsCoverError"
           />
         </div>
+
+        <section
+          v-if="albumDetailMaster && (albumDetailMaster.notes || albumDetailMaster.tracklist?.length || masterGenresStylesLine(albumDetailMaster))"
+          class="album-detail-master-info"
+        >
+          <p v-if="masterGenresStylesLine(albumDetailMaster)" class="album-detail-genre album-detail-genre--master">
+            {{ masterGenresStylesLine(albumDetailMaster) }}
+          </p>
+          <div v-if="albumDetailMaster.notes" class="album-detail-notes">
+            <h3 class="album-detail-section-title">Opis</h3>
+            <p class="album-detail-notes-body">{{ albumDetailMaster.notes }}</p>
+          </div>
+          <div v-if="albumDetailMaster.tracklist?.length" class="album-detail-tracklist-wrap">
+            <h3 class="album-detail-section-title">Lista utworów</h3>
+            <ol class="album-detail-tracklist">
+              <li v-for="(tr, idx) in albumDetailMaster.tracklist" :key="`${tr.position}-${idx}`">
+                <span v-if="tr.position" class="album-detail-track-pos">{{ tr.position }}</span>
+                <span class="album-detail-track-title">{{ tr.title }}</span>
+                <span v-if="tr.duration" class="album-detail-track-dur">{{ tr.duration }}</span>
+              </li>
+            </ol>
+          </div>
+        </section>
 
         <div class="album-detail-toolbar">
           <button type="button" class="primary-btn" @click="openCreateModalFromAlbumDetail">
