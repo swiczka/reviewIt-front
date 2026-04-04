@@ -520,6 +520,12 @@ h1 {
   margin-bottom: 10px;
 }
 
+.meta.album-meta-stats {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 .review-card h2 {
   margin: 0;
   font-size: 20px;
@@ -901,6 +907,32 @@ h1 {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.discogs-app-stats {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  line-height: 1.35;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #eef2ff, #f0fdf4);
+  border: 1px solid #e0e7ff;
+}
+
+.discogs-app-stats-label {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #4338ca;
+  background: #fff;
+  border: 1px solid #c7d2fe;
 }
 
 .discogs-card-actions {

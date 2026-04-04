@@ -445,6 +445,22 @@ const filteredAlbumsSummary = computed(() => {
   )
 })
 
+const albumSummaryByAlbumId = computed(() => {
+  const map: Record<number, AlbumSummary> = {}
+  for (const a of albumsSummary.value) {
+    map[a.albumId] = a
+  }
+  return map
+})
+
+function discogsLocalStatsCaption(albumId: number): string | null {
+  const s = albumSummaryByAlbumId.value[albumId]
+  if (!s) {
+    return null
+  }
+  return `${s.reviewsCount} recenzji · srednia ${formatScore(s.averageScore)}/10`
+}
+
 const albumOptions = computed(() => {
   return albumsSummary.value
     .map((album) => album.albumId)
@@ -672,6 +688,10 @@ onMounted(() => {
                 <p v-if="discogsGenreLabel(item)" class="discogs-card-genre">
                   {{ discogsGenreLabel(item) }}
                 </p>
+                <p v-if="discogsLocalStatsCaption(item.id)" class="discogs-app-stats">
+                  <span class="discogs-app-stats-label">ReviewIT</span>
+                  {{ discogsLocalStatsCaption(item.id) }}
+                </p>
                 <div class="discogs-card-actions">
                   <span class="discogs-id">ID: {{ item.id }}</span>
                   <button
@@ -737,11 +757,11 @@ onMounted(() => {
 
               <div class="album-header">
                 <h2>Album #{{ album.albumId }}</h2>
-                <span class="rating-badge">{{ formatScore(album.averageScore) }}/10</span>
               </div>
 
-              <div class="meta">
-                <span>Liczba recenzji: {{ album.reviewsCount }}</span>
+              <div class="meta album-meta-stats">
+                <span>Liczba recenzji: <strong>{{ album.reviewsCount }}</strong></span>
+                <span>Srednia ocena: <strong>{{ formatScore(album.averageScore) }}</strong>/10</span>
                 <span>Ostatnia recenzja: {{ formatDate(album.latestReviewAt) }}</span>
               </div>
 
