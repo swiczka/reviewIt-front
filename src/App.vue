@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   authFetch,
   clearSession,
@@ -20,13 +20,31 @@ type Review = {
   createdAt: string
 }
 
-type TabId = 'reviews' | 'albums' | 'search' | 'profile'
+type TabId = 'reviews' | 'albums' | 'profile'
 type SortMode = 'newest' | 'oldest' | 'best' | 'worst'
 type AlbumSummary = {
   albumId: number
   reviewsCount: number
   averageScore: number
   latestReviewAt: string
+}
+
+type DiscogsSearchItem = {
+  id: number
+  title: string
+  type: string
+  year: number | null
+  country: string | null
+  genre: string[]
+  coverImage: string | null
+}
+
+type DiscogsSearchResponse = {
+  items: DiscogsSearchItem[]
+  currentPage: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
 }
 type ReviewCreatePayload = {
   title: string
@@ -86,9 +104,115 @@ const newReview = ref<ReviewCreatePayload>({
 const tabs: Array<{ id: TabId; label: string }> = [
   { id: 'reviews', label: 'Recenzje' },
   { id: 'albums', label: 'Albumy' },
-  { id: 'search', label: 'Szukaj' },
   { id: 'profile', label: 'Profil' },
 ]
+
+const DISCOGS_PAGE_SIZE = 12
+const discogsQuery = ref('')
+const discogsPage = ref(1)
+const discogsItems = ref<DiscogsSearchItem[]>([])
+const discogsMeta = ref({
+  currentPage: 1,
+  pageSize: DISCOGS_PAGE_SIZE,
+  totalItems: 0,
+  totalPages: 0,
+})
+const discogsLoading = ref(false)
+const discogsError = ref('')
+let discogsDebounce: ReturnType<typeof setTimeout> | null = null
+
+function scheduleDiscogsSearch() {
+  if (discogsDebounce) {
+    clearTimeout(discogsDebounce)
+  }
+  discogsDebounce = setTimeout(() => {
+    void loadDiscogsSearch()
+  }, 380)
+}
+
+watch(discogsQuery, () => {
+  discogsPage.value = 1
+  scheduleDiscogsSearch()
+})
+
+async function loadDiscogsSearch() {
+  const q = discogsQuery.value.trim()
+  if (q.length < 2) {
+    discogsItems.value = []
+    discogsMeta.value = {
+      currentPage: 1,
+      pageSize: DISCOGS_PAGE_SIZE,
+      totalItems: 0,
+      totalPages: 0,
+    }
+    discogsError.value = ''
+    discogsLoading.value = false
+    return
+  }
+
+  discogsLoading.value = true
+  discogsError.value = ''
+
+  try {
+    const params = new URLSearchParams({
+      q,
+      page: String(discogsPage.value),
+      pageSize: String(DISCOGS_PAGE_SIZE),
+    })
+    const response = await fetch(`/api/Search/discogs?${params}`)
+    if (!response.ok) {
+      let message = `Blad serwera (${response.status})`
+      try {
+        const body = (await response.json()) as { message?: string }
+        if (body.message) {
+          message = body.message
+        }
+      } catch {
+        /* ignore */
+      }
+      throw new Error(message)
+    }
+
+    const data = (await response.json()) as DiscogsSearchResponse
+    discogsItems.value = Array.isArray(data.items) ? data.items : []
+    discogsMeta.value = {
+      currentPage: data.currentPage,
+      pageSize: data.pageSize,
+      totalItems: data.totalItems,
+      totalPages: data.totalPages,
+    }
+  } catch (err) {
+    discogsError.value =
+      err instanceof Error ? err.message : 'Nie udalo sie pobrac wynikow z Discogs.'
+    discogsItems.value = []
+    console.error(err)
+  } finally {
+    discogsLoading.value = false
+  }
+}
+
+function goDiscogsPage(next: number) {
+  const { totalPages } = discogsMeta.value
+  if (next < 1 || (totalPages > 0 && next > totalPages)) {
+    return
+  }
+  discogsPage.value = next
+  void loadDiscogsSearch()
+}
+
+function onDiscogsCoverError(event: Event) {
+  const el = event.target as HTMLImageElement
+  el.src = '/record-logo.svg'
+  el.classList.add('discogs-cover-img--fallback')
+}
+
+function discogsGenreLabel(item: DiscogsSearchItem): string {
+  const g = item.genre
+  if (!g || g.length === 0) {
+    return ''
+  }
+  return g.slice(0, 3).join(' · ')
+}
 
 async function fetchReviews() {
   isLoading.value = true
@@ -310,10 +434,31 @@ const albumsSummary = computed<AlbumSummary[]>(() => {
     .sort((a, b) => b.averageScore - a.averageScore)
 })
 
+/** Ta sama fraza co w polu Discogs: dopasowanie podlancuchem do numeru albumId. */
+const filteredAlbumsSummary = computed(() => {
+  const q = discogsQuery.value.trim().toLowerCase()
+  if (!q) {
+    return albumsSummary.value
+  }
+  return albumsSummary.value.filter((album) =>
+    String(album.albumId).toLowerCase().includes(q),
+  )
+})
+
 const albumOptions = computed(() => {
   return albumsSummary.value
     .map((album) => album.albumId)
     .sort((a, b) => a - b)
+})
+
+/** Album IDs from recenzje plus biezacy wybor (np. z wyszukiwarki Discogs). */
+const albumOptionsForModal = computed(() => {
+  const ids = new Set<number>(albumOptions.value)
+  const current = newReview.value.albumId
+  if (Number.isFinite(current) && current > 0) {
+    ids.add(current)
+  }
+  return [...ids].sort((a, b) => a - b)
 })
 
 const canSubmitReview = computed(() => {
@@ -322,7 +467,7 @@ const canSubmitReview = computed(() => {
   const hasAlbumId = Number.isFinite(newReview.value.albumId) && newReview.value.albumId > 0
   const loggedIn = Boolean(session.value)
 
-  return hasValidValue && hasAlbumId && loggedIn && albumOptions.value.length > 0
+  return hasValidValue && hasAlbumId && loggedIn
 })
 
 async function handleLogin() {
@@ -401,7 +546,7 @@ onMounted(() => {
       </div>
     </nav>
 
-    <main class="page">
+    <main class="page" :class="{ 'page--wide': activeTab === 'albums' }">
       <template v-if="activeTab === 'reviews'">
         <header class="top-bar">
           <div class="top-bar-left">
@@ -452,55 +597,175 @@ onMounted(() => {
       </template>
 
       <template v-else-if="activeTab === 'albums'">
-        <header class="top-bar">
-          <h1>Albumy</h1>
+        <header class="top-bar top-bar--search">
+          <div class="top-bar-left">
+            <p class="eyebrow">Discogs</p>
+            <h1>Albumy</h1>
+            <p class="search-lead">
+              Wyszukaj w Discogs (min. 2 znaki). Ponizej lista Twoich albumow — ta sama fraza
+              filtruje je po <strong>numerze ID</strong> (fragment cyfr).
+            </p>
+          </div>
         </header>
 
-        <section v-if="isLoading" class="state-card">Ladowanie...</section>
-        <section v-else-if="error" class="state-card error">{{ error }}</section>
-        <section v-else-if="albumsSummary.length === 0" class="state-card">Brak danych o albumach.</section>
+        <div class="discogs-search-bar">
+          <label class="discogs-search-label" for="discogs-q">
+            <span class="discogs-search-icon" aria-hidden="true">⌕</span>
+            <input
+              id="discogs-q"
+              v-model="discogsQuery"
+              type="search"
+              class="discogs-search-input"
+              placeholder="Np. artist album, rok..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              v-show="discogsQuery.trim().length > 0"
+              type="button"
+              class="discogs-clear-x"
+              aria-label="Wyczysc wyszukiwanie"
+              @click="discogsQuery = ''"
+            >
+              ×
+            </button>
+          </label>
+        </div>
 
-        <ul v-else class="album-list">
-          <li v-for="album in albumsSummary" :key="album.albumId" class="album-card">
-            <img src="/record-logo.svg" alt="ReviewIT logo" class="album-cover" />
+        <template v-if="discogsQuery.trim().length >= 2">
+          <section v-if="discogsLoading" class="state-card discogs-state">Szukam w Discogs…</section>
+          <section v-else-if="discogsError" class="state-card error discogs-state">{{ discogsError }}</section>
+          <section v-else-if="discogsItems.length === 0" class="state-card discogs-state">
+            Brak wynikow dla tej frazy.
+          </section>
 
-            <div class="album-header">
-              <h2>Album #{{ album.albumId }}</h2>
-              <span class="rating-badge">{{ formatScore(album.averageScore) }}/10</span>
-            </div>
+          <template v-else>
+          <p class="discogs-results-meta">
+            Znaleziono
+            <strong>{{ discogsMeta.totalItems }}</strong>
+            {{ discogsMeta.totalItems === 1 ? 'wynik' : 'wynikow' }}
+            <span v-if="discogsMeta.totalPages > 1" class="discogs-results-page-hint">
+              · strona {{ discogsMeta.currentPage }} z {{ discogsMeta.totalPages }}
+            </span>
+          </p>
 
-            <div class="meta">
-              <span>Liczba recenzji: {{ album.reviewsCount }}</span>
-              <span>Ostatnia recenzja: {{ formatDate(album.latestReviewAt) }}</span>
-            </div>
-
-            <div class="album-card-actions">
-              <div class="album-rate-stars" @mouseleave="clearAlbumStarHover">
-                <button
-                  v-for="star in 5"
-                  :key="`album-${album.albumId}-star-${star}`"
-                  class="album-input-star"
-                  type="button"
-                  :class="getAlbumInputStarClass(album.albumId, star)"
-                  :aria-label="`Ustaw ${star} gwiazdek i dodaj recenzje`"
-                  @mousemove="onAlbumStarHover($event, album.albumId, star)"
-                  @mouseenter="onAlbumStarHover($event, album.albumId, star)"
-                  @focus="hoveredAlbumId = album.albumId; hoveredAlbumValue = star * 2"
-                  @click="openCreateModalForAlbum(album.albumId, hoveredAlbumValue || star * 2)"
-                >
-                  ★
-                </button>
+          <ul class="discogs-grid">
+            <li v-for="item in discogsItems" :key="`${item.type}-${item.id}`" class="discogs-card">
+              <div class="discogs-cover-wrap">
+                <img
+                  class="discogs-cover-img"
+                  :src="item.coverImage || '/record-logo.svg'"
+                  :alt="item.title"
+                  loading="lazy"
+                  @error="onDiscogsCoverError"
+                />
               </div>
-            </div>
-          </li>
-        </ul>
-      </template>
+              <div class="discogs-card-body">
+                <div class="discogs-card-badges">
+                  <span class="discogs-badge discogs-badge--type">{{ item.type }}</span>
+                  <span v-if="item.year" class="discogs-badge">{{ item.year }}</span>
+                  <span v-if="item.country" class="discogs-badge discogs-badge--muted">{{
+                    item.country
+                  }}</span>
+                </div>
+                <h2 class="discogs-card-title">{{ item.title }}</h2>
+                <p v-if="discogsGenreLabel(item)" class="discogs-card-genre">
+                  {{ discogsGenreLabel(item) }}
+                </p>
+                <div class="discogs-card-actions">
+                  <span class="discogs-id">ID: {{ item.id }}</span>
+                  <button
+                    type="button"
+                    class="primary-btn discogs-add-btn"
+                    @click="openCreateModal({ albumId: item.id })"
+                  >
+                    Dodaj opinie
+                  </button>
+                </div>
+              </div>
+            </li>
+          </ul>
 
-      <template v-else-if="activeTab === 'search'">
-        <header class="top-bar">
-          <h1>Szukaj</h1>
-        </header>
-        <section class="state-card">Wkrotce wyszukiwarka albumow (Discogs).</section>
+          <nav
+            v-if="discogsMeta.totalPages > 1"
+            class="discogs-pagination"
+            aria-label="Stronicowanie wynikow"
+          >
+            <button
+              type="button"
+              class="secondary-btn"
+              :disabled="discogsMeta.currentPage <= 1 || discogsLoading"
+              @click="goDiscogsPage(discogsMeta.currentPage - 1)"
+            >
+              Poprzednia
+            </button>
+            <span class="discogs-page-indicator">
+              {{ discogsMeta.currentPage }} / {{ discogsMeta.totalPages }}
+            </span>
+            <button
+              type="button"
+              class="secondary-btn"
+              :disabled="discogsMeta.currentPage >= discogsMeta.totalPages || discogsLoading"
+              @click="goDiscogsPage(discogsMeta.currentPage + 1)"
+            >
+              Nastepna
+            </button>
+          </nav>
+          </template>
+        </template>
+
+        <section class="albums-library">
+          <h2 class="albums-library-title">Albumy z recenzji</h2>
+          <p v-if="discogsQuery.trim().length > 0" class="albums-library-filter-hint">
+            Filtrowanie po ID:
+            <code class="albums-filter-q">{{ discogsQuery.trim() }}</code>
+            · {{ filteredAlbumsSummary.length }} z {{ albumsSummary.length }}
+          </p>
+
+          <section v-if="isLoading" class="state-card">Ladowanie...</section>
+          <section v-else-if="error" class="state-card error">{{ error }}</section>
+          <section v-else-if="albumsSummary.length === 0" class="state-card">
+            Brak danych o albumach.
+          </section>
+          <section v-else-if="filteredAlbumsSummary.length === 0" class="state-card">
+            Zadne albumy nie pasuja do tej frazy (szukamy po numerze ID).
+          </section>
+
+          <ul v-else class="album-list">
+            <li v-for="album in filteredAlbumsSummary" :key="album.albumId" class="album-card">
+              <img src="/record-logo.svg" alt="ReviewIT logo" class="album-cover" />
+
+              <div class="album-header">
+                <h2>Album #{{ album.albumId }}</h2>
+                <span class="rating-badge">{{ formatScore(album.averageScore) }}/10</span>
+              </div>
+
+              <div class="meta">
+                <span>Liczba recenzji: {{ album.reviewsCount }}</span>
+                <span>Ostatnia recenzja: {{ formatDate(album.latestReviewAt) }}</span>
+              </div>
+
+              <div class="album-card-actions">
+                <div class="album-rate-stars" @mouseleave="clearAlbumStarHover">
+                  <button
+                    v-for="star in 5"
+                    :key="`album-${album.albumId}-star-${star}`"
+                    class="album-input-star"
+                    type="button"
+                    :class="getAlbumInputStarClass(album.albumId, star)"
+                    :aria-label="`Ustaw ${star} gwiazdek i dodaj recenzje`"
+                    @mousemove="onAlbumStarHover($event, album.albumId, star)"
+                    @mouseenter="onAlbumStarHover($event, album.albumId, star)"
+                    @focus="hoveredAlbumId = album.albumId; hoveredAlbumValue = star * 2"
+                    @click="openCreateModalForAlbum(album.albumId, hoveredAlbumValue || star * 2)"
+                  >
+                    ★
+                  </button>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </section>
       </template>
 
       <template v-else-if="activeTab === 'profile'">
@@ -630,7 +895,7 @@ onMounted(() => {
             <label>
               <span class="label-inline">Album ID <span class="required-mark">*</span></span>
               <select v-model.number="newReview.albumId">
-                <option v-for="albumId in albumOptions" :key="albumId" :value="albumId">
+                <option v-for="albumId in albumOptionsForModal" :key="albumId" :value="albumId">
                   {{ albumId }}
                 </option>
               </select>
