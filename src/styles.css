@@ -1456,6 +1456,145 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+.profile-banner-error {
+  margin: 0 0 16px;
+  max-width: 720px;
+}
+
+.profile-hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.profile-hero-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.profile-loading {
+  margin: 0;
+  font-size: 14px;
+  color: #64748b;
+}
+
+.profile-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-dl-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) 1fr;
+  gap: 10px 16px;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.profile-dl-row dt {
+  margin: 0;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.profile-dl-row dd {
+  margin: 0;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.profile-id-code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.profile-activity {
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.profile-card-title {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.profile-empty {
+  margin: 0;
+  font-size: 14px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.profile-review-list,
+.profile-comment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-review-item,
+.profile-comment-item {
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.profile-review-item:last-child,
+.profile-comment-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.profile-review-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+}
+
+.profile-review-score {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #4f46e5;
+}
+
+.profile-review-title-text {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.profile-comment-body {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #1e293b;
+  white-space: pre-wrap;
+}
+
+.profile-review-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.profile-link-btn {
+  font-size: 13px;
+}
+
 @media (max-width: 720px) {
   .top-bar {
     align-items: stretch;

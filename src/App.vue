@@ -71,6 +71,13 @@ type CommentRead = {
   content: string
   createdDate: string
   appUserId: string
+  reviewId: number
+}
+
+type ProfileInfo = {
+  id: string
+  username: string
+  email?: string | null
 }
 
 const reviews = ref<Review[]>([])
@@ -111,6 +118,11 @@ const registerConfirm = ref('')
 const registerError = ref('')
 const isRegisterSubmitting = ref(false)
 const registerSuccess = ref('')
+
+const profileInfo = ref<ProfileInfo | null>(null)
+const profileComments = ref<CommentRead[]>([])
+const profileLoading = ref(false)
+const profileError = ref('')
 
 const newReview = ref<ReviewCreatePayload>({
   title: '',
@@ -292,6 +304,9 @@ async function submitReview() {
     newReview.value.value = null
     sortMode.value = 'newest'
     await fetchReviews()
+    if (activeTab.value === 'profile') {
+      void loadProfile()
+    }
   } catch (err) {
     const msg = messageFromUnknownError(err, 'Nie udalo sie dodac opinii.')
     if (!submitError.value) {
@@ -408,6 +423,94 @@ function getStarClass(starIndex: number, value: number): 'full' | 'half' | 'empt
   }
   return 'empty'
 }
+
+const myReviews = computed(() => {
+  const uid = session.value?.userId
+  if (!uid) {
+    return []
+  }
+  return [...reviews.value]
+    .filter((r) => r.appUserId === uid)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+})
+
+function reviewTitleForId(reviewId: number): string {
+  const r = reviews.value.find((x) => x.id === reviewId)
+  const t = r?.title?.trim()
+  return t || `Recenzja #${reviewId}`
+}
+
+async function loadProfile() {
+  const s = session.value
+  if (!s) {
+    profileInfo.value = null
+    profileComments.value = []
+    return
+  }
+
+  profileLoading.value = true
+  profileError.value = ''
+  try {
+    const meRes = await authFetch('/api/Auth/me')
+    if (!meRes.ok) {
+      throw new Error(await readApiErrorMessage(meRes))
+    }
+    profileInfo.value = (await meRes.json()) as ProfileInfo
+
+    const cRes = await authFetch('/api/Comment/me')
+    if (!cRes.ok) {
+      throw new Error(await readApiErrorMessage(cRes))
+    }
+    const raw = (await cRes.json()) as unknown
+    profileComments.value = Array.isArray(raw) ? (raw as CommentRead[]) : []
+  } catch (err) {
+    profileError.value = messageFromUnknownError(err, 'Nie udalo sie zaladowac profilu.')
+    console.error(err)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+async function refreshMyComments() {
+  if (!session.value) {
+    return
+  }
+  try {
+    const cRes = await authFetch('/api/Comment/me')
+    if (!cRes.ok) {
+      return
+    }
+    const raw = (await cRes.json()) as unknown
+    profileComments.value = Array.isArray(raw) ? (raw as CommentRead[]) : []
+  } catch {
+    /* ignore */
+  }
+}
+
+async function openReviewById(reviewId: number) {
+  let rev: Review | undefined = reviews.value.find((r) => r.id === reviewId)
+  if (!rev) {
+    try {
+      const res = await fetch(`/api/Review/${reviewId}`)
+      if (!res.ok) {
+        showToast('Nie znaleziono tej recenzji.', 'error')
+        return
+      }
+      rev = (await res.json()) as Review
+    } catch {
+      showToast('Nie udalo sie otworzyc recenzji.', 'error')
+      return
+    }
+  }
+  activeTab.value = 'reviews'
+  openReviewDetail(rev)
+}
+
+watch([activeTab, session], () => {
+  if (activeTab.value === 'profile' && session.value) {
+    void loadProfile()
+  }
+})
 
 const sortedReviews = computed(() => {
   return [...reviews.value].sort((a, b) => {
@@ -607,6 +710,7 @@ async function submitComment() {
     }
     newCommentContent.value = ''
     await fetchCommentsForReview(reviewDetailReview.value.id)
+    await refreshMyComments()
     showToast('Komentarz dodany.', 'success')
   } catch (err) {
     const msg = messageFromUnknownError(err, 'Nie udalo sie dodac komentarza.')
@@ -683,12 +787,18 @@ async function handleRegister() {
 function handleLogout() {
   clearSession()
   session.value = null
+  profileInfo.value = null
+  profileComments.value = []
+  profileError.value = ''
   showToast('Wylogowano.', 'success')
 }
 
 onMounted(() => {
   session.value = loadSession()
   fetchReviews()
+  if (session.value) {
+    void loadProfile()
+  }
 })
 </script>
 
@@ -991,11 +1101,74 @@ onMounted(() => {
           <h1>Profil</h1>
         </header>
 
-        <section v-if="session" class="auth-card logged-in">
-          <p class="auth-lead">Jestes zalogowany jako <strong>{{ session.email }}</strong></p>
-          <p class="auth-meta">ID konta: <code>{{ session.userId }}</code></p>
-          <button class="secondary-btn" type="button" @click="handleLogout">Wyloguj</button>
-        </section>
+        <template v-if="session">
+          <p v-if="profileError" class="form-message error profile-banner-error">{{ profileError }}</p>
+
+          <section class="profile-hero auth-card logged-in">
+            <div class="profile-hero-head">
+              <h2 class="profile-hero-title">Twoje konto</h2>
+              <button class="secondary-btn" type="button" @click="handleLogout">Wyloguj</button>
+            </div>
+
+            <div v-if="profileLoading" class="profile-loading">Ladowanie danych…</div>
+
+            <dl v-else class="profile-dl">
+              <div class="profile-dl-row">
+                <dt>Nazwa uzytkownika</dt>
+                <dd>{{ profileInfo?.username || '—' }}</dd>
+              </div>
+              <div class="profile-dl-row">
+                <dt>E-mail</dt>
+                <dd>{{ profileInfo?.email || session.email || '—' }}</dd>
+              </div>
+              <div class="profile-dl-row">
+                <dt>Identyfikator konta</dt>
+                <dd><code class="profile-id-code">{{ session.userId }}</code></dd>
+              </div>
+            </dl>
+          </section>
+
+          <div class="profile-activity">
+            <section class="auth-card profile-card">
+              <h3 class="profile-card-title">Twoje opinie</h3>
+              <p v-if="myReviews.length === 0" class="profile-empty">Brak opinii — dodaj je w zakladce Recenzje lub Albumy.</p>
+              <ul v-else class="profile-review-list">
+                <li v-for="rev in myReviews" :key="rev.id" class="profile-review-item">
+                  <div class="profile-review-main">
+                    <span class="profile-review-score">{{ formatScore(rev.value) }}/10</span>
+                    <span class="profile-review-title-text">{{ rev.title.trim() || 'Bez tytulu' }}</span>
+                  </div>
+                  <p class="profile-review-meta">
+                    Album #{{ rev.albumId }} · {{ formatDate(rev.createdAt) }}
+                  </p>
+                  <button type="button" class="link-like-btn profile-link-btn" @click="openReviewById(rev.id)">
+                    Otworz recenzje
+                  </button>
+                </li>
+              </ul>
+            </section>
+
+            <section class="auth-card profile-card">
+              <h3 class="profile-card-title">Twoje komentarze</h3>
+              <p v-if="profileComments.length === 0" class="profile-empty">Brak komentarzy pod cudzymi recenzjami.</p>
+              <ul v-else class="profile-comment-list">
+                <li v-for="c in profileComments" :key="c.id" class="profile-comment-item">
+                  <p class="profile-comment-body">{{ c.content }}</p>
+                  <p class="profile-review-meta">
+                    Do: {{ reviewTitleForId(c.reviewId) }} · {{ formatDate(c.createdDate) }}
+                  </p>
+                  <button
+                    type="button"
+                    class="link-like-btn profile-link-btn"
+                    @click="openReviewById(c.reviewId)"
+                  >
+                    Zobacz recenzje
+                  </button>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </template>
 
         <div v-else class="auth-grid">
           <section class="auth-card">
