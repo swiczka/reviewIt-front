@@ -617,10 +617,6 @@ onMounted(() => {
           <div class="top-bar-left">
             <p class="eyebrow">Discogs</p>
             <h1>Albumy</h1>
-            <p class="search-lead">
-              Wyszukaj w Discogs (min. 2 znaki). Ponizej lista Twoich albumow — ta sama fraza
-              filtruje je po <strong>numerze ID</strong> (fragment cyfr).
-            </p>
           </div>
         </header>
 
@@ -630,8 +626,10 @@ onMounted(() => {
             <input
               id="discogs-q"
               v-model="discogsQuery"
-              type="search"
+              type="text"
               class="discogs-search-input"
+              role="searchbox"
+              aria-label="Szukaj w Discogs"
               placeholder="Np. artist album, rok..."
               autocomplete="off"
               spellcheck="false"
