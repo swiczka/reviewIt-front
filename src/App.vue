@@ -204,6 +204,9 @@ function onDiscogsCoverError(event: Event) {
   const el = event.target as HTMLImageElement
   el.src = '/record-logo.svg'
   el.classList.add('discogs-cover-img--fallback')
+  if (el.classList.contains('album-detail-cover')) {
+    el.classList.add('album-detail-cover--fallback')
+  }
 }
 
 function discogsGenreLabel(item: DiscogsSearchItem): string {
@@ -461,6 +464,52 @@ function discogsLocalStatsCaption(albumId: number): string | null {
   return `${s.reviewsCount} recenzji · srednia ${formatScore(s.averageScore)}/10`
 }
 
+const albumDetailAlbumId = ref<number | null>(null)
+/** Ustawiane przy otwarciu z wyniku Discogs — wtedy w modalu widać dane z sieci. */
+const albumDetailDiscogsItem = ref<DiscogsSearchItem | null>(null)
+
+const albumDetailSummary = computed(() => {
+  const id = albumDetailAlbumId.value
+  if (id == null) {
+    return null
+  }
+  return albumSummaryByAlbumId.value[id] ?? null
+})
+
+const albumDetailReviews = computed(() => {
+  const id = albumDetailAlbumId.value
+  if (id == null) {
+    return []
+  }
+  return [...reviews.value]
+    .filter((r) => r.albumId === id)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+})
+
+function openAlbumDetail(albumId: number) {
+  albumDetailAlbumId.value = albumId
+  albumDetailDiscogsItem.value = null
+}
+
+function openAlbumDetailFromDiscogs(item: DiscogsSearchItem) {
+  albumDetailAlbumId.value = item.id
+  albumDetailDiscogsItem.value = item
+}
+
+function closeAlbumDetail() {
+  albumDetailAlbumId.value = null
+  albumDetailDiscogsItem.value = null
+}
+
+function openCreateModalFromAlbumDetail() {
+  const id = albumDetailAlbumId.value
+  if (id == null) {
+    return
+  }
+  closeAlbumDetail()
+  openCreateModal({ albumId: id })
+}
+
 const albumOptions = computed(() => {
   return albumsSummary.value
     .map((album) => album.albumId)
@@ -664,7 +713,16 @@ onMounted(() => {
           </p>
 
           <ul class="discogs-grid">
-            <li v-for="item in discogsItems" :key="`${item.type}-${item.id}`" class="discogs-card">
+            <li
+              v-for="item in discogsItems"
+              :key="`${item.type}-${item.id}`"
+              class="discogs-card discogs-card--openable"
+              role="button"
+              tabindex="0"
+              @click="openAlbumDetailFromDiscogs(item)"
+              @keydown.enter.prevent="openAlbumDetailFromDiscogs(item)"
+              @keydown.space.prevent="openAlbumDetailFromDiscogs(item)"
+            >
               <div class="discogs-cover-wrap">
                 <img
                   class="discogs-cover-img"
@@ -690,15 +748,17 @@ onMounted(() => {
                   <span class="discogs-app-stats-label">ReviewIT</span>
                   {{ discogsLocalStatsCaption(item.id) }}
                 </p>
-                <div class="discogs-card-actions">
+                <div class="discogs-card-actions" @click.stop>
                   <span class="discogs-id">ID: {{ item.id }}</span>
-                  <button
-                    type="button"
-                    class="primary-btn discogs-add-btn"
-                    @click="openCreateModal({ albumId: item.id })"
-                  >
-                    Dodaj opinie
-                  </button>
+                  <div class="discogs-card-actions-btns">
+                    <button
+                      type="button"
+                      class="primary-btn discogs-add-btn"
+                      @click="openCreateModal({ albumId: item.id })"
+                    >
+                      Dodaj opinie
+                    </button>
+                  </div>
                 </div>
               </div>
             </li>
@@ -750,8 +810,17 @@ onMounted(() => {
           </section>
 
           <ul v-else class="album-list">
-            <li v-for="album in filteredAlbumsSummary" :key="album.albumId" class="album-card">
-              <img src="/record-logo.svg" alt="ReviewIT logo" class="album-cover" />
+            <li
+              v-for="album in filteredAlbumsSummary"
+              :key="album.albumId"
+              class="album-card album-card--openable"
+              role="button"
+              tabindex="0"
+              @click="openAlbumDetail(album.albumId)"
+              @keydown.enter.prevent="openAlbumDetail(album.albumId)"
+              @keydown.space.prevent="openAlbumDetail(album.albumId)"
+            >
+              <img src="/record-logo.svg" alt="" class="album-cover" />
 
               <div class="album-header">
                 <h2>Album #{{ album.albumId }}</h2>
@@ -763,7 +832,9 @@ onMounted(() => {
                 <span>Ostatnia recenzja: {{ formatDate(album.latestReviewAt) }}</span>
               </div>
 
-              <div class="album-card-actions">
+              <p class="album-card-hint">Kliknij karte, zeby zobaczyc recenzje.</p>
+
+              <div class="album-card-actions" @click.stop>
                 <div class="album-rate-stars" @mouseleave="clearAlbumStarHover">
                   <button
                     v-for="star in 5"
@@ -873,7 +944,112 @@ onMounted(() => {
       <section v-else class="state-card">Nieznana zakladka.</section>
     </main>
 
-    <div v-if="isCreateModalOpen" class="modal-overlay" @click.self="isCreateModalOpen = false">
+    <div
+      v-if="
+        albumDetailAlbumId !== null &&
+        (albumDetailSummary || albumDetailDiscogsItem)
+      "
+      class="modal-overlay album-detail-overlay"
+      @click.self="closeAlbumDetail"
+    >
+      <section class="modal-card album-detail-sheet" @click.stop>
+        <header class="album-detail-head">
+          <div class="album-detail-head-text">
+            <template v-if="albumDetailDiscogsItem">
+              <p class="eyebrow">Discogs</p>
+              <h2 class="album-detail-title">{{ albumDetailDiscogsItem.title }}</h2>
+              <p class="album-detail-sub">
+                <template v-if="albumDetailDiscogsItem.year">{{ albumDetailDiscogsItem.year }} · </template>
+                {{ albumDetailDiscogsItem.type }}
+                <template v-if="albumDetailDiscogsItem.country">
+                  · {{ albumDetailDiscogsItem.country }}</template
+                >
+                · ID {{ albumDetailDiscogsItem.id }}
+              </p>
+              <p
+                v-if="discogsGenreLabel(albumDetailDiscogsItem)"
+                class="album-detail-genre"
+              >
+                {{ discogsGenreLabel(albumDetailDiscogsItem) }}
+              </p>
+              <p v-if="albumDetailSummary" class="album-detail-app-line">
+                ReviewIT: {{ albumDetailSummary.reviewsCount }} recenzji · srednia
+                {{ formatScore(albumDetailSummary.averageScore) }}/10
+              </p>
+              <p v-else class="album-detail-app-line album-detail-app-line--muted">
+                Brak recenzji w ReviewIT — mozesz dodac pierwsza ponizej.
+              </p>
+            </template>
+            <template v-else-if="albumDetailSummary">
+              <p class="eyebrow">Album</p>
+              <h2 class="album-detail-title">Album #{{ albumDetailSummary.albumId }}</h2>
+              <p class="album-detail-sub">
+                {{ albumDetailSummary.reviewsCount }} recenzji · srednia
+                {{ formatScore(albumDetailSummary.averageScore) }}/10
+              </p>
+            </template>
+          </div>
+          <button
+            type="button"
+            class="album-detail-close"
+            aria-label="Zamknij"
+            @click="closeAlbumDetail"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="album-detail-hero">
+          <img
+            class="album-detail-cover"
+            :class="{ 'album-detail-cover--discogs': Boolean(albumDetailDiscogsItem?.coverImage) }"
+            :src="albumDetailDiscogsItem?.coverImage || '/record-logo.svg'"
+            alt=""
+            @error="onDiscogsCoverError"
+          />
+        </div>
+
+        <div class="album-detail-toolbar">
+          <button type="button" class="primary-btn" @click="openCreateModalFromAlbumDetail">
+            Dodaj opinie
+          </button>
+        </div>
+
+        <ul v-if="albumDetailReviews.length > 0" class="album-detail-review-grid">
+          <li v-for="rev in albumDetailReviews" :key="rev.id" class="album-detail-review-tile">
+            <div class="album-detail-review-top">
+              <h3 class="album-detail-review-title">{{ rev.title.trim() || 'Bez tytulu' }}</h3>
+              <div class="rating-stars album-detail-stars" :aria-label="`Ocena ${rev.value} na 10`">
+                <span
+                  v-for="star in 5"
+                  :key="`ad-${rev.id}-s${star}`"
+                  class="star"
+                  :class="getStarClass(star, rev.value)"
+                >
+                  ★
+                </span>
+              </div>
+            </div>
+            <p class="album-detail-review-text">{{ rev.content || '—' }}</p>
+            <div class="album-detail-review-meta">
+              <span>{{ formatDate(rev.createdAt) }}</span>
+              <span class="album-detail-user-id" :title="rev.appUserId">{{
+                rev.appUserId.length > 10 ? rev.appUserId.slice(0, 8) + '…' : rev.appUserId
+              }}</span>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="album-detail-empty">
+          {{
+            albumDetailDiscogsItem && !albumDetailSummary
+              ? 'Jeszcze nikt nie dodal recenzji tego wydania w ReviewIT.'
+              : 'Brak recenzji do wyswietlenia.'
+          }}
+        </p>
+      </section>
+    </div>
+
+    <div v-if="isCreateModalOpen" class="modal-overlay review-create-overlay" @click.self="isCreateModalOpen = false">
       <section class="modal-card">
         <h2>Dodaj opinie</h2>
 
