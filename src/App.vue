@@ -9,6 +9,7 @@ import {
   login,
   readApiErrorMessage,
   register,
+  resolveUserNames,
   saveSession,
   sessionCanDeleteAnyComment,
   sessionIsAdmin,
@@ -152,6 +153,40 @@ const adminUsers = ref<AdminUserRow[]>([])
 const adminLoading = ref(false)
 const adminError = ref('')
 
+/** Id → nazwa z /api/Auth/users/resolve-names (review API nie zwraca username). */
+const userNameById = ref<Record<string, string>>({})
+
+async function loadUserNamesForIds(ids: string[]) {
+  const need = [...new Set(ids.filter(Boolean))].filter((id) => !userNameById.value[id])
+  if (need.length === 0) {
+    return
+  }
+  const map = await resolveUserNames(need)
+  userNameById.value = { ...userNameById.value, ...map }
+}
+
+function displayUserName(userId: string): string {
+  if (profileInfo.value?.id === userId && profileInfo.value.username) {
+    return profileInfo.value.username
+  }
+  return userNameById.value[userId] || 'Użytkownik'
+}
+
+const navUserLabel = computed(() => {
+  const s = session.value
+  if (!s) {
+    return ''
+  }
+  if (profileInfo.value?.username) {
+    return profileInfo.value.username
+  }
+  const cached = userNameById.value[s.userId]
+  if (cached) {
+    return cached
+  }
+  return s.email || 'Użytkownik'
+})
+
 const newReview = ref<ReviewCreatePayload>({
   title: '',
   value: null,
@@ -283,6 +318,7 @@ async function fetchReviews() {
     }
 
     reviews.value = await response.json()
+    void loadUserNamesForIds(reviews.value.map((r) => r.appUserId))
   } catch (err) {
     error.value = messageFromUnknownError(err, 'Nie udalo sie pobrac recenzji.')
     console.error(err)
@@ -499,6 +535,9 @@ async function loadProfile() {
     }
     const me = (await meRes.json()) as ProfileInfo
     profileInfo.value = me
+    if (me.id && me.username) {
+      userNameById.value = { ...userNameById.value, [me.id]: me.username }
+    }
     if (Array.isArray(me.roles) && !rolesEqual(s.roles, me.roles)) {
       const next: AuthSession = { ...s, roles: me.roles }
       session.value = next
@@ -511,6 +550,7 @@ async function loadProfile() {
     }
     const raw = (await cRes.json()) as unknown
     profileComments.value = Array.isArray(raw) ? (raw as CommentRead[]) : []
+    void loadUserNamesForIds(profileComments.value.map((c) => c.appUserId))
   } catch (err) {
     profileError.value = messageFromUnknownError(err, 'Nie udalo sie zaladowac profilu.')
     console.error(err)
@@ -604,7 +644,7 @@ async function adminRemoveRole(userId: string, roleName: string) {
 }
 
 function rolesAvailableToAdd(user: AdminUserRow): string[] {
-  return ['User', 'Moderator', 'Admin'].filter((r) => !user.roles.includes(r))
+  return ['User', 'Moderator'].filter((r) => !user.roles.includes(r))
 }
 
 function onAdminSelectRole(user: AdminUserRow, event: Event) {
@@ -822,18 +862,22 @@ async function ensureDiscogsMaster(albumId: number) {
 }
 
 function albumCardTitle(album: AlbumSummary): string {
-  const m = discogsMasterById.value[album.albumId]
+  return reviewAlbumTitle(album.albumId)
+}
+
+function reviewAlbumTitle(albumId: number): string {
+  const m = discogsMasterById.value[albumId]
   if (m?.title) {
     return m.title
   }
-  if (discogsMasterLoading.value[album.albumId]) {
-    return 'Ładowanie tytułu…'
+  if (discogsMasterLoading.value[albumId]) {
+    return 'Ladowanie tytulu…'
   }
-  return `Album #${album.albumId}`
+  return `Album #${albumId}`
 }
 
-function albumCardSubtitle(album: AlbumSummary): string {
-  const m = discogsMasterById.value[album.albumId]
+function reviewAlbumSubtitle(albumId: number): string {
+  const m = discogsMasterById.value[albumId]
   if (!m) {
     return ''
   }
@@ -850,6 +894,14 @@ function albumCardSubtitle(album: AlbumSummary): string {
     parts.push(m.styles.slice(0, 3).join(' · '))
   }
   return parts.join(' · ')
+}
+
+function reviewAlbumCoverSrc(albumId: number): string {
+  return discogsMasterById.value[albumId]?.coverImage ?? '/record-logo.svg'
+}
+
+function albumCardSubtitle(album: AlbumSummary): string {
+  return reviewAlbumSubtitle(album.albumId)
 }
 
 function masterMetaLine(master: DiscogsMasterDetail): string {
@@ -939,6 +991,11 @@ async function fetchCommentsForReview(reviewId: number) {
     reviewDetailComments.value.sort(
       (a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime(),
     )
+    const nameIds = reviewDetailComments.value.map((c) => c.appUserId)
+    if (reviewDetailReview.value?.appUserId) {
+      nameIds.push(reviewDetailReview.value.appUserId)
+    }
+    void loadUserNamesForIds(nameIds)
   } catch (err) {
     reviewDetailError.value = messageFromUnknownError(err, 'Nie udalo sie pobrac komentarzy.')
     reviewDetailComments.value = []
@@ -952,6 +1009,8 @@ function openReviewDetail(review: Review) {
   reviewDetailReview.value = review
   newCommentContent.value = ''
   commentSubmitError.value = ''
+  void loadUserNamesForIds([review.appUserId])
+  void ensureDiscogsMaster(review.albumId)
   void fetchCommentsForReview(review.id)
 }
 
@@ -1081,8 +1140,19 @@ function handleLogout() {
   profileError.value = ''
   adminUsers.value = []
   adminError.value = ''
+  userNameById.value = {}
   showToast('Wylogowano.', 'success')
 }
+
+watch(
+  reviews,
+  (list) => {
+    for (const id of new Set(list.map((r) => r.albumId))) {
+      void ensureDiscogsMaster(id)
+    }
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   session.value = loadSession()
@@ -1110,7 +1180,7 @@ onMounted(() => {
             {{ tab.label }}
           </button>
           <span v-if="session" class="nav-user" title="Zalogowany uzytkownik">
-            {{ session.email || session.userId.slice(0, 8) + '…' }}
+            {{ navUserLabel }}
           </span>
           <button v-if="session" class="tab-btn ghost" type="button" @click="handleLogout">
             Wyloguj
@@ -1168,10 +1238,24 @@ onMounted(() => {
                 </span>
               </div>
             </div>
+            <div class="review-card-album">
+              <img
+                class="review-card-album-cover"
+                :src="reviewAlbumCoverSrc(review.albumId)"
+                alt=""
+                loading="lazy"
+                @error="onAlbumCardCoverError"
+              />
+              <div class="review-card-album-text">
+                <p class="review-card-album-title">{{ reviewAlbumTitle(review.albumId) }}</p>
+                <p v-if="reviewAlbumSubtitle(review.albumId)" class="review-card-album-sub">
+                  {{ reviewAlbumSubtitle(review.albumId) }}
+                </p>
+              </div>
+            </div>
             <p class="review-card-snippet">{{ review.content }}</p>
             <div class="meta">
-              <span>albumId: {{ review.albumId }}</span>
-              <span>user: {{ review.appUserId }}</span>
+              <span>Uzytkownik: {{ displayUserName(review.appUserId) }}</span>
               <span>{{ formatDate(review.createdAt) }}</span>
             </div>
             <p class="review-card-hint">Kliknij karte, aby zobaczyc pelna opinie i dodac komentarz.</p>
@@ -1450,9 +1534,22 @@ onMounted(() => {
                     <span class="profile-review-score">{{ formatScore(rev.value) }}/10</span>
                     <span class="profile-review-title-text">{{ rev.title.trim() || 'Bez tytulu' }}</span>
                   </div>
-                  <p class="profile-review-meta">
-                    Album #{{ rev.albumId }} · {{ formatDate(rev.createdAt) }}
-                  </p>
+                  <div class="profile-review-album-row">
+                    <img
+                      class="profile-review-album-thumb"
+                      :src="reviewAlbumCoverSrc(rev.albumId)"
+                      alt=""
+                      loading="lazy"
+                      @error="onAlbumCardCoverError"
+                    />
+                    <div class="profile-review-meta profile-review-meta--album">
+                      <span class="profile-review-album-name">{{ reviewAlbumTitle(rev.albumId) }}</span>
+                      <span v-if="reviewAlbumSubtitle(rev.albumId)" class="profile-review-album-sub">{{
+                        reviewAlbumSubtitle(rev.albumId)
+                      }}</span>
+                      <span class="profile-review-album-date">{{ formatDate(rev.createdAt) }}</span>
+                    </div>
+                  </div>
                   <button type="button" class="link-like-btn profile-link-btn" @click="openReviewById(rev.id)">
                     Otworz recenzje
                   </button>
@@ -1484,8 +1581,8 @@ onMounted(() => {
           <section v-if="sessionIsAdmin(session)" class="auth-card profile-card admin-panel">
             <h3 class="profile-card-title">Administracja — role uzytkownikow</h3>
             <p class="profile-empty admin-panel-lead">
-              Jako administrator mozesz przypisywac i odbierac role: Uzytkownik (przegladanie, opinie),
-              Moderator (+ usuwanie dowolnych komentarzy), Administrator (+ ta panel).
+              Jako administrator mozesz przypisywac i odbierac role Uzytkownik i Moderator. Roli Administrator
+              nie nadaje sie z tego panelu (tylko User i Moderator).
             </p>
             <div class="admin-toolbar">
               <button
@@ -1762,8 +1859,8 @@ onMounted(() => {
             <p class="album-detail-review-text">{{ rev.content || '—' }}</p>
             <div class="album-detail-review-meta">
               <span>{{ formatDate(rev.createdAt) }}</span>
-              <span class="album-detail-user-id" :title="rev.appUserId">{{
-                rev.appUserId.length > 10 ? rev.appUserId.slice(0, 8) + '…' : rev.appUserId
+              <span class="album-detail-user-id" :title="displayUserName(rev.appUserId)">{{
+                displayUserName(rev.appUserId)
               }}</span>
             </div>
           </li>
@@ -1802,9 +1899,29 @@ onMounted(() => {
               </span>
               <span class="review-detail-score-num">{{ reviewDetailReview.value }}/10</span>
             </div>
+            <div
+              class="review-detail-album"
+              role="img"
+              :aria-label="reviewAlbumTitle(reviewDetailReview.albumId)"
+            >
+              <img
+                class="review-detail-album-cover"
+                :src="reviewAlbumCoverSrc(reviewDetailReview.albumId)"
+                alt=""
+                @error="onAlbumCardCoverError"
+              />
+              <div class="review-detail-album-text">
+                <p class="review-detail-album-title">{{ reviewAlbumTitle(reviewDetailReview.albumId) }}</p>
+                <p
+                  v-if="reviewAlbumSubtitle(reviewDetailReview.albumId)"
+                  class="review-detail-album-sub"
+                >
+                  {{ reviewAlbumSubtitle(reviewDetailReview.albumId) }}
+                </p>
+              </div>
+            </div>
             <div class="review-detail-meta">
-              <span>Album ID: {{ reviewDetailReview.albumId }}</span>
-              <span>Uzytkownik: {{ reviewDetailReview.appUserId }}</span>
+              <span>Uzytkownik: {{ displayUserName(reviewDetailReview.appUserId) }}</span>
               <span>{{ formatDate(reviewDetailReview.createdAt) }}</span>
             </div>
           </div>
@@ -1866,8 +1983,8 @@ onMounted(() => {
           <ul v-else-if="reviewDetailComments.length > 0" class="review-detail-comment-list">
             <li v-for="c in reviewDetailComments" :key="c.id" class="review-detail-comment">
               <div class="review-detail-comment-head">
-                <span class="review-detail-comment-user" :title="c.appUserId">{{
-                  c.appUserId.length > 12 ? c.appUserId.slice(0, 10) + '…' : c.appUserId
+                <span class="review-detail-comment-user" :title="displayUserName(c.appUserId)">{{
+                  displayUserName(c.appUserId)
                 }}</span>
                 <span class="review-detail-comment-date">{{ formatDate(c.createdDate) }}</span>
                 <button

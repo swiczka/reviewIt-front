@@ -64,6 +64,24 @@ function parseApiError(status: number, body: string): string {
   }
 }
 
+/**
+ * Komunikaty dla logowania / rejestracji — bez treści z odpowiedzi API (nie zdradzają szczegółów).
+ */
+export function formatAuthFlowError(status: number): string {
+  switch (status) {
+    case 400:
+      return 'Nie udało się wykonać operacji. Sprawdź dane i spróbuj ponownie.'
+    case 401:
+      return 'Nieprawidłowy e-mail lub hasło.'
+    case 403:
+      return 'Brak uprawnień do tej operacji.'
+    case 409:
+      return 'Konto z tym adresem e-mail lub nazwą użytkownika już istnieje.'
+    default:
+      return defaultMessageForHttpStatus(status)
+  }
+}
+
 /** Domyślny komunikat po polsku, gdy API nie zwraca treści lub jest generyczna. */
 export function defaultMessageForHttpStatus(status: number): string {
   switch (status) {
@@ -295,19 +313,19 @@ export async function login(email: string, password: string): Promise<AuthSessio
   const text = await response.text()
 
   if (!response.ok) {
-    throw new Error(formatApiError(response.status, text))
+    throw new Error(formatAuthFlowError(response.status))
   }
 
   let data: AuthResponseJson
   try {
     data = JSON.parse(text) as AuthResponseJson
   } catch {
-    throw new Error('Niepoprawna odpowiedź serwera (nie JSON).')
+    throw new Error(defaultMessageForHttpStatus(502))
   }
 
   const session = normalizeAuthResponse(data)
   if (!session) {
-    throw new Error('Niepoprawna odpowiedź serwera (brak tokena lub id).')
+    throw new Error(defaultMessageForHttpStatus(502))
   }
 
   saveSession(session)
@@ -331,8 +349,40 @@ export async function register(payload: {
   const text = await response.text()
 
   if (!response.ok) {
-    throw new Error(formatApiError(response.status, text))
+    throw new Error(formatAuthFlowError(response.status))
   }
+}
+
+const MAX_RESOLVE_USER_IDS = 100
+
+/**
+ * Zwraca mapę id → UserName z user API (auth). Review API nie wysyła nazw użytkowników.
+ */
+export async function resolveUserNames(userIds: string[]): Promise<Record<string, string>> {
+  const unique = [
+    ...new Set(userIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+  ].slice(0, MAX_RESOLVE_USER_IDS)
+  if (unique.length === 0) {
+    return {}
+  }
+  const response = await fetch('/api/Auth/users/resolve-names', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ userIds: unique }),
+  })
+  if (!response.ok) {
+    return {}
+  }
+  try {
+    const data = (await response.json()) as unknown
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      return data as Record<string, string>
+    }
+  } catch {
+    /* ignore */
+  }
+  return {}
 }
 
 export function authHeaders(session: AuthSession | null): HeadersInit {
