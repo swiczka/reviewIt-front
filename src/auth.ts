@@ -9,6 +9,7 @@ export type AuthSession = {
   email: string
   /** Nazwy ról z Identity (User, Moderator, Admin) */
   roles: string[]
+  isBanned: boolean
 }
 
 type AuthResponseJson = {
@@ -20,6 +21,8 @@ type AuthResponseJson = {
   Email?: string
   roles?: string[]
   Roles?: string[]
+  isBanned?: boolean
+  IsBanned?: boolean
 }
 
 let sessionGetter: () => AuthSession | null = () => loadSession()
@@ -144,6 +147,7 @@ export function loadSession(): AuthSession | null {
         userId: parsed.userId,
         email: parsed.email ?? '',
         roles,
+        isBanned: Boolean(parsed.isBanned),
       }
     }
   } catch {
@@ -160,14 +164,38 @@ export function clearSession(): void {
   localStorage.removeItem(STORAGE_KEY)
 }
 
+function parseJwt(token: string): any {
+  try {
+    const parts = token.split('.')
+    const payload = parts[1]
+    if (parts.length !== 3 || !payload) return {}
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(base64))
+  } catch {
+    return {}
+  }
+}
+
 function normalizeAuthResponse(data: AuthResponseJson): AuthSession | null {
   const token = data.token ?? data.Token
   const id = data.id ?? data.Id
   const email = data.email ?? data.Email ?? ''
   const rawRoles = data.roles ?? data.Roles
   const roles = Array.isArray(rawRoles) ? rawRoles.filter((r): r is string => typeof r === 'string') : []
+
   if (!token || !id) return null
-  return { token, userId: id, email, roles }
+
+  let isBanned = data.isBanned ?? data.IsBanned
+  if (isBanned === undefined) {
+    const claims = parseJwt(token)
+    // Claimy w JWT mogą mieć różne klucze (case-sensitive)
+    const claimVal = claims.IsBanned ?? claims.isBanned ?? claims['http://schemas.microsoft.com/ws/2008/06/identity/claims/isbanned']
+    if (claimVal !== undefined) {
+      isBanned = String(claimVal).toLowerCase() === 'true' || claimVal === true
+    }
+  }
+
+  return { token, userId: id, email, roles, isBanned: Boolean(isBanned) }
 }
 
 export function sessionHasRole(session: AuthSession | null, role: string): boolean {
@@ -180,6 +208,10 @@ export function sessionCanDeleteAnyComment(session: AuthSession | null): boolean
 
 export function sessionIsAdmin(session: AuthSession | null): boolean {
   return sessionHasRole(session, 'Admin')
+}
+
+export function sessionCanBanUser(session: AuthSession | null): boolean {
+  return sessionHasRole(session, 'Admin') || sessionHasRole(session, 'Moderator')
 }
 
 function getJwtExpMs(token: string): number | null {

@@ -11,6 +11,7 @@ import {
   register,
   resolveUserNames,
   saveSession,
+  sessionCanBanUser,
   sessionCanDeleteAnyComment,
   sessionIsAdmin,
   type AuthSession,
@@ -103,6 +104,7 @@ type AdminUserRow = {
   email: string
   username: string
   roles: string[]
+  isBanned: boolean
 }
 
 const reviews = ref<Review[]>([])
@@ -152,6 +154,22 @@ const profileError = ref('')
 const adminUsers = ref<AdminUserRow[]>([])
 const adminLoading = ref(false)
 const adminError = ref('')
+const adminSearchQuery = ref('')
+const adminOnlyBanned = ref(false)
+
+const filteredAdminUsers = computed(() => {
+  let list = adminUsers.value
+  if (adminOnlyBanned.value) {
+    list = list.filter((u) => u.isBanned)
+  }
+  const q = adminSearchQuery.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter(
+      (u) => u.username.toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
+    )
+  }
+  return list
+})
 
 /** Id → nazwa z /api/Auth/users/resolve-names (review API nie zwraca username). */
 const userNameById = ref<Record<string, string>>({})
@@ -595,7 +613,7 @@ async function openReviewById(reviewId: number) {
 }
 
 async function fetchAdminUsers() {
-  if (!sessionIsAdmin(session.value)) {
+  if (!sessionCanBanUser(session.value)) {
     adminUsers.value = []
     return
   }
@@ -641,6 +659,22 @@ async function adminRemoveRole(userId: string, roleName: string) {
   }
   showToast('Rola zostala usunieta.', 'success')
   await fetchAdminUsers()
+}
+
+async function adminChangeBanStatus(userId: string, shouldBeBanned: boolean) {
+  const r = await authFetch('/api/Auth/changeBanStatus', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, shouldBeBanned }),
+  })
+  if (!r.ok) {
+    showToast(await readApiErrorMessage(r), 'error')
+    return
+  }
+  showToast(shouldBeBanned ? 'Uzytkownik zostal zablokowany.' : 'Uzytkownik zostal odblokowany.', 'success')
+  if (activeTab.value === 'profile' && sessionCanBanUser(session.value)) {
+    await fetchAdminUsers()
+  }
 }
 
 function rolesAvailableToAdd(user: AdminUserRow): string[] {
@@ -707,11 +741,12 @@ async function deleteComment(commentId: number) {
 watch([activeTab, () => session.value?.userId], () => {
   if (activeTab.value === 'profile' && session.value) {
     void loadProfile()
-    if (sessionIsAdmin(session.value)) {
+    if (sessionCanBanUser(session.value)) {
       void fetchAdminUsers()
     }
   }
 })
+
 
 const sortedReviews = computed(() => {
   return [...reviews.value].sort((a, b) => {
@@ -1181,6 +1216,7 @@ onMounted(() => {
           </button>
           <span v-if="session" class="nav-user" title="Zalogowany uzytkownik">
             {{ navUserLabel }}
+            <span v-if="session.isBanned" class="banned-badge">Zbanowany</span>
           </span>
           <button v-if="session" class="tab-btn ghost" type="button" @click="handleLogout">
             Wyloguj
@@ -1255,7 +1291,18 @@ onMounted(() => {
             </div>
             <p class="review-card-snippet">{{ review.content }}</p>
             <div class="meta">
-              <span>Uzytkownik: {{ displayUserName(review.appUserId) }}</span>
+              <span class="user-row">
+                Uzytkownik: {{ displayUserName(review.appUserId) }}
+                <button
+                  v-if="sessionCanBanUser(session) && session?.userId !== review.appUserId"
+                  type="button"
+                  class="user-action-btn ban-btn"
+                  title="Zablokuj uzytkownika"
+                  @click.stop="adminChangeBanStatus(review.appUserId, true)"
+                >
+                  Ban
+                </button>
+              </span>
               <span>{{ formatDate(review.createdAt) }}</span>
             </div>
             <p class="review-card-hint">Kliknij karte, aby zobaczyc pelna opinie i dodac komentarz.</p>
@@ -1578,38 +1625,60 @@ onMounted(() => {
             </section>
           </div>
 
-          <section v-if="sessionIsAdmin(session)" class="auth-card profile-card admin-panel">
-            <h3 class="profile-card-title">Administracja — role uzytkownikow</h3>
+          <section v-if="sessionCanBanUser(session)" class="auth-card profile-card admin-panel">
+            <h3 class="profile-card-title">
+              {{ sessionIsAdmin(session) ? 'Administracja — role i blokady' : 'Moderacja — blokady uzytkownikow' }}
+            </h3>
             <p class="profile-empty admin-panel-lead">
-              Jako administrator mozesz przypisywac i odbierac role Uzytkownik i Moderator. Roli Administrator
-              nie nadaje sie z tego panelu (tylko User i Moderator).
+              <template v-if="sessionIsAdmin(session)">
+                Jako administrator mozesz przypisywac role oraz blokowac/odblokowywac uzytkownikow.
+              </template>
+              <template v-else>
+                Jako moderator mozesz odbanowywac uzytkownikow (oraz blokowac ich przy recenzjach).
+              </template>
             </p>
+
             <div class="admin-toolbar">
+              <div class="admin-toolbar-search">
+                <input
+                  v-model="adminSearchQuery"
+                  type="text"
+                  placeholder="Szukaj uzytkownika…"
+                  class="admin-search-input"
+                />
+                <label class="admin-filter-check">
+                  <input v-model="adminOnlyBanned" type="checkbox" />
+                  Tylko zablokowani
+                </label>
+              </div>
               <button
                 type="button"
                 class="secondary-btn"
                 :disabled="adminLoading"
                 @click="fetchAdminUsers"
               >
-                {{ adminLoading ? 'Ladowanie…' : 'Odswiez liste uzytkownikow' }}
+                {{ adminLoading ? 'Ladowanie…' : 'Odswiez liste' }}
               </button>
             </div>
+
             <p v-if="adminError" class="form-message error">{{ adminError }}</p>
-            <div v-if="adminUsers.length > 0" class="admin-table-wrap">
+
+            <div v-if="filteredAdminUsers.length > 0" class="admin-table-wrap">
               <table class="admin-table">
                 <thead>
                   <tr>
                     <th>E-mail</th>
                     <th>Nazwa</th>
-                    <th>Role</th>
-                    <th>Dodaj</th>
+                    <th v-if="sessionIsAdmin(session)">Role</th>
+                    <th v-if="sessionIsAdmin(session)">Dodaj</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="u in adminUsers" :key="u.id">
+                  <tr v-for="u in filteredAdminUsers" :key="u.id">
                     <td>{{ u.email }}</td>
                     <td>{{ u.username }}</td>
-                    <td>
+                    <td v-if="sessionIsAdmin(session)">
                       <div class="admin-role-chips">
                         <span v-for="role in u.roles" :key="`${u.id}-${role}`" class="role-chip role-chip--row">
                           {{ roleLabel(role) }}
@@ -1625,7 +1694,7 @@ onMounted(() => {
                         </span>
                       </div>
                     </td>
-                    <td>
+                    <td v-if="sessionIsAdmin(session)">
                       <select
                         v-if="rolesAvailableToAdd(u).length > 0"
                         class="admin-role-select"
@@ -1639,11 +1708,22 @@ onMounted(() => {
                       </select>
                       <span v-else class="admin-all-roles">(wszystkie)</span>
                     </td>
+                    <td>
+                      <button
+                        type="button"
+                        class="admin-ban-toggle"
+                        :class="{ 'is-banned': u.isBanned }"
+                        :disabled="adminLoading"
+                        @click="adminChangeBanStatus(u.id, !u.isBanned)"
+                      >
+                        {{ u.isBanned ? 'Zablokowany' : 'Aktywny' }}
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p v-else-if="!adminLoading" class="profile-empty">Brak danych — kliknij odswiezenie.</p>
+            <p v-else-if="!adminLoading" class="profile-empty">Brak uzytkownikow pasujacych do filtrow.</p>
           </section>
         </template>
 
@@ -1921,7 +2001,18 @@ onMounted(() => {
               </div>
             </div>
             <div class="review-detail-meta">
-              <span>Uzytkownik: {{ displayUserName(reviewDetailReview.appUserId) }}</span>
+              <span class="user-row">
+                Uzytkownik: {{ displayUserName(reviewDetailReview.appUserId) }}
+                <button
+                  v-if="sessionCanBanUser(session) && session?.userId !== reviewDetailReview.appUserId"
+                  type="button"
+                  class="user-action-btn ban-btn"
+                  title="Zablokuj uzytkownika"
+                  @click="adminChangeBanStatus(reviewDetailReview.appUserId, true)"
+                >
+                  Ban
+                </button>
+              </span>
               <span>{{ formatDate(reviewDetailReview.createdAt) }}</span>
             </div>
           </div>
@@ -1983,9 +2074,20 @@ onMounted(() => {
           <ul v-else-if="reviewDetailComments.length > 0" class="review-detail-comment-list">
             <li v-for="c in reviewDetailComments" :key="c.id" class="review-detail-comment">
               <div class="review-detail-comment-head">
-                <span class="review-detail-comment-user" :title="displayUserName(c.appUserId)">{{
-                  displayUserName(c.appUserId)
-                }}</span>
+                <span class="user-row">
+                  <span class="review-detail-comment-user" :title="displayUserName(c.appUserId)">{{
+                    displayUserName(c.appUserId)
+                  }}</span>
+                  <button
+                    v-if="sessionCanBanUser(session) && session?.userId !== c.appUserId"
+                    type="button"
+                    class="user-action-btn ban-btn"
+                    title="Zablokuj uzytkownika"
+                    @click="adminChangeBanStatus(c.appUserId, true)"
+                  >
+                    Ban
+                  </button>
+                </span>
                 <span class="review-detail-comment-date">{{ formatDate(c.createdDate) }}</span>
                 <button
                   v-if="canDeleteComment(c)"
