@@ -1,0 +1,14 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+
+    # Te same reguły co proxy w vite.config.ts: Auth i Admin do user-microservice, reszta /api do review-microservice
+    location /api/Auth  { proxy_pass ${USER_API_URL}; proxy_ssl_server_name on; }
+    location /api/Admin { proxy_pass ${USER_API_URL}; proxy_ssl_server_name on; }
+    location /api       { proxy_pass ${REVIEW_API_URL}; proxy_ssl_server_name on; }
+
+    # SPA: nieznane ścieżki serwuje index.html
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
