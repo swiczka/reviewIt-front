@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  apiFetch,
   authFetch,
   clearSession,
   configureAuth,
@@ -271,7 +272,7 @@ async function loadDiscogsSearch() {
       page: String(discogsPage.value),
       pageSize: String(DISCOGS_PAGE_SIZE),
     })
-    const response = await fetch(`/api/Search/discogs?${params}`)
+    const response = await apiFetch(`/api/Search/discogs?${params}`)
     const discogsBody = await response.text()
     if (!response.ok) {
       throw new Error(formatApiError(response.status, discogsBody))
@@ -330,7 +331,7 @@ async function fetchReviews() {
   error.value = ''
 
   try {
-    const response = await fetch('/api/Review')
+    const response = await apiFetch('/api/Review')
     if (!response.ok) {
       throw new Error(await readApiErrorMessage(response))
     }
@@ -597,7 +598,7 @@ async function openReviewById(reviewId: number) {
   let rev: Review | undefined = reviews.value.find((r) => r.id === reviewId)
   if (!rev) {
     try {
-      const res = await fetch(`/api/Review/${reviewId}`)
+      const res = await apiFetch(`/api/Review/${reviewId}`)
       if (!res.ok) {
         showToast('Nie znaleziono tej recenzji.', 'error')
         return
@@ -880,7 +881,7 @@ async function ensureDiscogsMaster(albumId: number) {
   }
   discogsMasterLoading.value = { ...discogsMasterLoading.value, [albumId]: true }
   try {
-    const r = await fetch(`/api/Search/discogs/master/${albumId}`)
+    const r = await apiFetch(`/api/Search/discogs/master/${albumId}`)
     if (!r.ok) {
       discogsMasterById.value = { ...discogsMasterById.value, [albumId]: null }
       return
@@ -1017,7 +1018,7 @@ async function fetchCommentsForReview(reviewId: number) {
   reviewDetailLoading.value = true
   reviewDetailError.value = ''
   try {
-    const response = await fetch(`/api/Comment/review/${reviewId}`)
+    const response = await apiFetch(`/api/Comment/review/${reviewId}`)
     if (!response.ok) {
       throw new Error(await readApiErrorMessage(response))
     }
