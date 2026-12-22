@@ -1,3 +1,10 @@
+/** Adres API, np. https://api.domena.me. Pusty = ten sam adres co front (lokalnie proxy Vite) */
+const API_URL = import.meta.env.VITE_API_URL ?? ''
+
+export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  return fetch(API_URL + path, init)
+}
+
 const STORAGE_KEY = 'reviewit_auth_session'
 
 /** Seconds before JWT exp when we proactively refresh */
@@ -237,7 +244,7 @@ function shouldRefreshAccessToken(token: string): boolean {
 let refreshInFlight: Promise<AuthSession | null> | null = null
 
 async function refreshAccessToken(session: AuthSession): Promise<AuthSession | null> {
-  const response = await fetch('/api/Auth/refresh', {
+  const response = await apiFetch('/api/Auth/refresh', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -286,11 +293,11 @@ async function refreshWithLock(session: AuthSession): Promise<AuthSession | null
 /**
  * Bearer + cookies; refresh ~2 min before exp; on 401 retry once after refresh.
  */
-export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   let session = sessionGetter()
 
   if (!session?.token) {
-    return fetch(input, { ...init, credentials: 'include' })
+    return apiFetch(input, { ...init, credentials: 'include' })
   }
 
   if (shouldRefreshAccessToken(session.token)) {
@@ -303,7 +310,7 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
   const headers = new Headers(init.headers)
   headers.set('Authorization', `Bearer ${session.token}`)
 
-  let response = await fetch(input, {
+  let response = await apiFetch(input, {
     ...init,
     headers,
     credentials: 'include',
@@ -324,7 +331,7 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
 
     const retryHeaders = new Headers(init.headers)
     retryHeaders.set('Authorization', `Bearer ${afterRefresh.token}`)
-    response = await fetch(input, {
+    response = await apiFetch(input, {
       ...init,
       headers: retryHeaders,
       credentials: 'include',
@@ -335,7 +342,7 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
 }
 
 export async function login(email: string, password: string): Promise<AuthSession> {
-  const response = await fetch('/api/Auth/login', {
+  const response = await apiFetch('/api/Auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -371,7 +378,7 @@ export async function register(payload: {
   password: string
   confirmPassword: string
 }): Promise<void> {
-  const response = await fetch('/api/Auth/register', {
+  const response = await apiFetch('/api/Auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -397,7 +404,7 @@ export async function resolveUserNames(userIds: string[]): Promise<Record<string
   if (unique.length === 0) {
     return {}
   }
-  const response = await fetch('/api/Auth/users/resolve-names', {
+  const response = await apiFetch('/api/Auth/users/resolve-names', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
